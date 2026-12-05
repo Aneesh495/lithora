@@ -121,3 +121,13 @@ def test_midas_like_cross_check():
     y = 12.0 * (t - t[0]) + 4.0 * np.sin(2 * np.pi * t) + rng.normal(0, 1.0, t.size)
     v = midas_like_velocity(t, y)
     assert abs(v - 12.0) < 1.0
+
+
+def test_midas_uses_observation_just_before_one_year_if_no_later_sample():
+    assert np.isclose(midas_like_velocity([2022.95, 2022.0], [3.8, 0.0]), 4.0)
+
+
+def test_midas_selects_closest_observation_on_either_side_of_one_year():
+    assert np.isclose(midas_like_velocity([0.0, 0.99, 1.05], [0.0, 3.96, 42.0]), 4.0)
+    assert np.isclose(midas_like_velocity([0.0, 0.95, 1.01], [0.0, 42.0, 4.04]), 4.0)
+    assert np.isnan(midas_like_velocity([0.0, 0.85, 1.15], [0.0, 1.0, 2.0]))
