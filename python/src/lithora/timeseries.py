@@ -123,7 +123,8 @@ def midas_like_velocity(t_years: np.ndarray, pos_mm: np.ndarray) -> float:
     Pairing samples about one year apart cancels the annual seasonal signal,
     and the median over all such pairs resists outliers and undetected steps.
     This is a deliberately model-free cross-check on the parametric fit. The
-    returned velocity is in mm/yr.
+    returned velocity is in mm/yr. Each observation is paired with the
+    sample closest to one year later, if the gap is within 0.1 years of a year.
     """
     t = np.asarray(t_years, float)
     y = np.asarray(pos_mm, float)
@@ -135,12 +136,14 @@ def midas_like_velocity(t_years: np.ndarray, pos_mm: np.ndarray) -> float:
         target = t[i] + 1.0
         while j < t.size and t[j] < target:
             j += 1
-        if j >= t.size:
-            break
-        # Nearest sample at or after one year.
-        dt = t[j] - t[i]
-        if 0.9 < dt < 1.1:
-            slopes.append((y[j] - y[i]) / dt)
+        # Check both neighbors of the target without rewinding the scan.
+        k = j
+        if j - 1 > i and (j == t.size or target - t[j - 1] < t[j] - target):
+            k = j - 1
+        if k < t.size:
+            dt = t[k] - t[i]
+            if 0.9 < dt < 1.1:
+                slopes.append((y[k] - y[i]) / dt)
     if not slopes:
         return float("nan")
     return float(np.median(slopes))
