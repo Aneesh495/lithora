@@ -11,16 +11,18 @@ PIP := $(VENV)/bin/pip
 PYTEST := $(VENV)/bin/pytest
 
 .PHONY: all bootstrap doctor build test test-rust test-python test-web data demo bench stress docs acceptance verify negative-controls release \
-        acquire-gnss acquire-quakes export-web reconstruct fit-plates train spatial-evaluate atlas paper clean
+        acquire-gnss acquire-quakes export-web reconstruct fit-plates train spatial-evaluate atlas paper clean python-deps
 
 all: build test
 
 ## ---- setup ----
 
-bootstrap: $(VENV)
+bootstrap: python-deps
 	@echo "Rust toolchain:" && cargo --version
-	$(PIP) install -q -e "python/.[dev]"
 	@echo "bootstrap complete"
+
+python-deps: $(VENV)
+	$(PIP) install -q -e "python/.[dev]"
 
 $(VENV):
 	$(PYTHON) -m venv $(VENV)
@@ -47,7 +49,7 @@ test: test-rust test-python
 test-rust:
 	cargo test --workspace
 
-test-python: $(VENV)
+test-python: python-deps
 	$(PYTEST) python -q
 
 ## ---- the required domain commands ----
