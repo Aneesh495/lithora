@@ -299,29 +299,6 @@ fn parse_age_range(spec: &str) -> Result<Vec<AgeMa>> {
     Ok(ages)
 }
 
-#[cfg(test)]
-mod age_range_tests {
-    use super::parse_age_range;
-
-    #[test]
-    fn validates_bounds_and_keeps_the_endpoint() {
-        let values = parse_age_range("0:0.3:0.1").unwrap();
-        assert_eq!(values.len(), 4);
-        assert!((values[3].0 - 0.3).abs() < 1e-9);
-        assert_eq!(parse_age_range("1:1:0.5").unwrap().len(), 1);
-        for spec in [
-            "NaN:10:1",
-            "0:inf:1",
-            "1:0:0.1",
-            "0:1:0",
-            "0:10000:1",
-            "10000000000000000:10000000000000002:0.1",
-        ] {
-            assert!(parse_age_range(spec).is_err(), "{spec}");
-        }
-    }
-}
-
 fn run_demo() -> Result<()> {
     let model = load_model(&None, 0)?;
     println!(
@@ -346,4 +323,27 @@ fn run_demo() -> Result<()> {
     println!("Present-day stage speed at the point: {speed:.2} mm/yr");
     println!("(Ages beyond 100 Ma are unsupported by this model and would error, by design.)");
     Ok(())
+}
+
+#[cfg(test)]
+mod age_range_tests {
+    use super::parse_age_range;
+
+    #[test]
+    fn validates_bounds_and_keeps_the_endpoint() {
+        let values = parse_age_range("0:0.3:0.1").unwrap();
+        assert_eq!(values.len(), 4);
+        assert!((values[3].0 - 0.3).abs() < 1e-9);
+        assert_eq!(parse_age_range("1:1:0.5").unwrap().len(), 1);
+        for spec in [
+            "NaN:10:1",
+            "0:inf:1",
+            "1:0:0.1",
+            "0:1:0",
+            "0:10000:1",
+            "10000000000000000:10000000000000002:0.1",
+        ] {
+            assert!(parse_age_range(spec).is_err(), "{spec}");
+        }
+    }
 }
