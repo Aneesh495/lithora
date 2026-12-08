@@ -109,15 +109,15 @@ docs:
 
 acceptance: $(VENV)
 	@test -n "$(RUN_ID)" || (echo "set RUN_ID=<new-id>"; exit 1)
-	$(PY) -m lithora.acceptance --evidence evidence/$(RUN_ID) --frame IGS14
+	$(PY) -m lithora.acceptance --evidence "evidence/$(RUN_ID)" --frame IGS14
 
 verify: $(VENV)
 	@test -n "$(EVIDENCE)" || (echo "set EVIDENCE=<path>"; exit 1)
-	$(PY) -m lithora.verify --evidence $(EVIDENCE)
+	$(PY) -m lithora.verify --evidence "$(EVIDENCE)"
 
 negative-controls: $(VENV)
 	@test -n "$(EVIDENCE)" || (echo "set EVIDENCE=<path>"; exit 1)
-	$(PY) -m lithora.negative_controls --evidence $(EVIDENCE)
+	$(PY) -m lithora.negative_controls --evidence "$(EVIDENCE)"
 
 release: build test
 	@echo "Release packaging: fresh-checkout build + test + demo."
