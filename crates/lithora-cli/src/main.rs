@@ -273,16 +273,53 @@ fn parse_age_range(spec: &str) -> Result<Vec<AgeMa>> {
         ));
     }
     let (start, end, step) = (parts[0], parts[1], parts[2]);
-    if step <= 0.0 {
-        return Err(anyhow::anyhow!("age step must be positive"));
+    const MAX_AGES: usize = 10_000;
+    if !start.is_finite() || !end.is_finite() || !step.is_finite() {
+        anyhow::bail!("age bounds and step must be finite");
+    }
+    if step <= 0.0 || end < start {
+        anyhow::bail!("age step must be positive and end must not precede start");
     }
     let mut ages = Vec::new();
     let mut a = start;
     while a <= end + 1e-9 {
+        if ages.len() == MAX_AGES {
+            anyhow::bail!("age range exceeds {MAX_AGES} samples; increase the step");
+        }
         ages.push(AgeMa(a));
-        a += step;
+        if a >= end {
+            break;
+        }
+        let next = a + step;
+        if next <= a {
+            anyhow::bail!("age step is too small to advance the range");
+        }
+        a = next;
     }
     Ok(ages)
+}
+
+#[cfg(test)]
+mod age_range_tests {
+    use super::parse_age_range;
+
+    #[test]
+    fn validates_bounds_and_keeps_the_endpoint() {
+        let values = parse_age_range("0:0.3:0.1").unwrap();
+        assert_eq!(values.len(), 4);
+        assert!((values[3].0 - 0.3).abs() < 1e-9);
+        assert_eq!(parse_age_range("1:1:0.5").unwrap().len(), 1);
+        for spec in [
+            "NaN:10:1",
+            "0:inf:1",
+            "1:0:0.1",
+            "0:1:0",
+            "0:10000:1",
+            "10000000000000000:10000000000000002:0.1",
+        ] {
+            assert!(parse_age_range(spec).is_err(), "{spec}");
+        }
+    }
 }
 
 fn run_demo() -> Result<()> {
