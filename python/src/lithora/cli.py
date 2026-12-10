@@ -79,7 +79,7 @@ def cmd_fit_plates(args):
     n = int(mask.sum())
     if n < 5:
         print(json.dumps({"region": label, "n_stations": n, "error": "too few stations"}))
-        return
+        return 2
     fit = fit_euler_pole(a["lat"][mask], a["lon"][mask], a["vel_en"][mask], a["cov_en"][mask])
     pred = predict_velocities(fit.omega, a["lat"][mask], a["lon"][mask])
     resid = np.linalg.norm(pred - a["vel_en"][mask], axis=1)
@@ -104,7 +104,7 @@ def cmd_spatial_evaluate(args):
     lat, lon, vel, cov = a["lat"][mask], a["lon"][mask], a["vel_en"][mask], a["cov_en"][mask]
     if lat.size < 40:
         print(json.dumps({"region": label, "n": int(lat.size), "error": "too few stations"}))
-        return
+        return 2
 
     folds = spatial_block_folds(lat, lon, n_folds=args.folds, buffer_deg=args.buffer, seed=0)
     results = {name: [] for name in ["rigid", "nn", "local", "gp"]}
@@ -216,7 +216,7 @@ def cmd_leave_region_out(args):
     te = np.where(test_mask)[0]
     if tr.size < 10 or te.size < 10:
         print(json.dumps({"error": "too few stations", "n_train": int(tr.size), "n_test": int(te.size)}))
-        return
+        return 2
 
     lat, lon, vel, cov = a["lat"], a["lon"], a["vel_en"], a["cov_en"]
     rigid = RigidOnly.fit(lat[tr], lon[tr], vel[tr], cov[tr])
@@ -254,7 +254,7 @@ def cmd_train(args):
     lat, lon, vel, cov = a["lat"][mask], a["lon"][mask], a["vel_en"][mask], a["cov_en"][mask]
     if lat.size < 40:
         print(json.dumps({"region": label, "n": int(lat.size), "error": "too few stations"}))
-        return
+        return 2
 
     rng = np.random.default_rng(args.seed)
     tr_mask = rng.random(lat.size) < 0.8
@@ -343,8 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    args.func(args)
+    return args.func(args) or 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
