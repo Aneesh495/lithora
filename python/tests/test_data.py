@@ -131,3 +131,21 @@ def test_midas_selects_closest_observation_on_either_side_of_one_year():
     assert np.isclose(midas_like_velocity([0.0, 0.99, 1.05], [0.0, 3.96, 42.0]), 4.0)
     assert np.isclose(midas_like_velocity([0.0, 0.95, 1.01], [0.0, 42.0, 4.04]), 4.0)
     assert np.isnan(midas_like_velocity([0.0, 0.85, 1.15], [0.0, 1.0, 2.0]))
+
+
+@pytest.mark.parametrize("command", [
+    ["fit-plates", "--region", "all"],
+    ["spatial-evaluate", "--region", "all"],
+    ["leave-region-out", "--train-region", "all", "--test-region", "all"],
+])
+def test_cli_insufficient_stations_returns_failure(command, tmp_path, monkeypatch, capsys):
+    import json
+
+    from lithora.cli import main
+
+    cache = tmp_path / "data/raw/gnss"
+    cache.mkdir(parents=True)
+    (cache / "midas.IGS14.txt").write_text(MIDAS_SAMPLE, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(command) == 2
+    assert json.loads(capsys.readouterr().out)["error"] == "too few stations"
