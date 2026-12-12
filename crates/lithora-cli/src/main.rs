@@ -138,6 +138,7 @@ fn parse_age_list(spec: &str) -> Result<Vec<AgeMa>> {
         ages.push(AgeMa(value));
     }
     Ok(ages)
+}
 
 /// Reject coordinates that do not name a point on the sphere.
 ///
