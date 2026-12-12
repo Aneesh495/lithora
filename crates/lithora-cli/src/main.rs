@@ -138,6 +138,21 @@ fn parse_age_list(spec: &str) -> Result<Vec<AgeMa>> {
         ages.push(AgeMa(value));
     }
     Ok(ages)
+
+/// Reject coordinates that do not name a point on the sphere.
+///
+/// Latitude is defined in `[-90, 90]`. Longitude may be given in any
+/// convention and is normalised to `(-180, 180]` internally, but it must be
+/// finite. A NaN or infinite coordinate used to pass through and print
+/// `null` positions with exit status 0.
+fn validate_point(lat: f64, lon: f64) -> Result<()> {
+    if !lat.is_finite() || !lon.is_finite() {
+        anyhow::bail!("latitude and longitude must be finite, got lat {lat}, lon {lon}");
+    }
+    if !(-90.0..=90.0).contains(&lat) {
+        anyhow::bail!("latitude {lat} is outside [-90, 90] degrees");
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -152,6 +167,7 @@ fn main() -> Result<()> {
             age,
         } => {
             let model = load_model(&rot, anchor)?;
+            validate_point(lat, lon)?;
             let p = model
                 .reconstruct_point(LatLon::new(lat, lon), plate, AgeMa(age))
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -175,6 +191,7 @@ fn main() -> Result<()> {
             dt,
         } => {
             let model = load_model(&rot, anchor)?;
+            validate_point(lat, lon)?;
             let speed = model
                 .present_speed_mm_per_yr(LatLon::new(lat, lon), plate, dt)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -200,6 +217,7 @@ fn main() -> Result<()> {
         } => {
             let model_a = load_model(&Some(rot_a), anchor)?;
             let model_b = load_model(&Some(rot_b), anchor)?;
+            validate_point(lat, lon)?;
             let age_vals = parse_age_list(&ages)?;
             let pts = lithora_recon::compare_point(
                 &model_a,
@@ -253,6 +271,7 @@ fn main() -> Result<()> {
             ages,
         } => {
             let model = load_model(&rot, anchor)?;
+            validate_point(lat, lon)?;
             let age_vals = parse_age_range(&ages)?;
             let path = model.motion_path(LatLon::new(lat, lon), plate, &age_vals);
             let positions: Vec<serde_json::Value> = path
