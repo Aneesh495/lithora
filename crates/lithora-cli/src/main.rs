@@ -152,6 +152,9 @@ fn main() -> Result<()> {
             dt,
         } => {
             let model = load_model(&rot, anchor)?;
+            if !dt.is_finite() || dt <= 0.0 {
+                anyhow::bail!("stage interval --dt must be a positive number of Ma, got {dt}");
+            }
             let speed = model
                 .present_speed_mm_per_yr(LatLon::new(lat, lon), plate, dt)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
