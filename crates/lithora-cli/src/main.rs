@@ -117,6 +117,29 @@ fn load_model(rot: &Option<String>, anchor: i64) -> Result<Model> {
     }
 }
 
+/// Parse a comma-separated list of ages in Ma for `compare`.
+///
+/// Every entry must be a finite number. Entries that did not parse used to
+/// be dropped silently, so `--ages 0,fifty,100` compared only ages 0 and 100
+/// and `--ages abc` reported an empty comparison with exit status 0.
+fn parse_age_list(spec: &str) -> Result<Vec<AgeMa>> {
+    let mut ages = Vec::new();
+    for entry in spec.split(',') {
+        let entry = entry.trim();
+        let value = entry
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "invalid age '{entry}' in --ages '{spec}', expected comma-separated ages in Ma"
+                )
+            })?;
+        ages.push(AgeMa(value));
+    }
+    Ok(ages)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
@@ -177,11 +200,7 @@ fn main() -> Result<()> {
         } => {
             let model_a = load_model(&Some(rot_a), anchor)?;
             let model_b = load_model(&Some(rot_b), anchor)?;
-            let age_vals: Vec<AgeMa> = ages
-                .split(',')
-                .filter_map(|s| s.trim().parse::<f64>().ok())
-                .map(AgeMa)
-                .collect();
+            let age_vals = parse_age_list(&ages)?;
             let pts = lithora_recon::compare_point(
                 &model_a,
                 &model_b,
@@ -344,6 +363,23 @@ mod age_range_tests {
             "10000000000000000:10000000000000002:0.1",
         ] {
             assert!(parse_age_range(spec).is_err(), "{spec}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod age_list_tests {
+    use super::parse_age_list;
+
+    #[test]
+    fn keeps_every_age_and_rejects_bad_entries() {
+        let ages = parse_age_list("0, 25,50").unwrap();
+        assert_eq!(
+            ages.iter().map(|a| a.0).collect::<Vec<_>>(),
+            vec![0.0, 25.0, 50.0]
+        );
+        for spec in ["0,fifty,100", "0,nan,100", "0,,100", "abc", "", "0,inf"] {
+            assert!(parse_age_list(spec).is_err(), "{spec}");
         }
     }
 }
