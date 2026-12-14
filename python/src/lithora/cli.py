@@ -218,6 +218,13 @@ def cmd_leave_region_out(args):
         print(json.dumps({"error": "too few stations", "n_train": int(tr.size), "n_test": int(te.size)}))
         return 2
 
+    train_ids = {field.stations[i].station_id for i in tr}
+    test_ids = {field.stations[i].station_id for i in te}
+    shared = train_ids & test_ids
+    if shared:
+        print(json.dumps({"error": "training and test regions share stations", "n_shared": len(shared)}))
+        return 2
+
     lat, lon, vel, cov = a["lat"], a["lon"], a["vel_en"], a["cov_en"]
     rigid = RigidOnly.fit(lat[tr], lon[tr], vel[tr], cov[tr])
     local = LocalRegression.fit(lat[tr], lon[tr], vel[tr], cov[tr], bandwidth_deg=args.bandwidth)
