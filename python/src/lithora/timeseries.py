@@ -70,12 +70,15 @@ def fit_trend_seasonal_offsets(
     """Fit trend, seasonal terms, and offsets to one component of a series.
 
     ``t_years`` is decimal year, ``pos_mm`` is the position component in mm.
+    Samples are ordered by epoch for the residual autocorrelation.
     The returned velocity is in mm/yr.
     """
     t = np.asarray(t_years, float)
     y = np.asarray(pos_mm, float)
     if t.size < 10:
         raise ValueError("need at least 10 samples for a seasonal trend fit")
+    order = np.argsort(t, kind="stable")
+    t, y = t[order], y[order]
     offsets = offset_epochs or []
     a = _design_matrix(t, offsets)
     coef, *_ = np.linalg.lstsq(a, y, rcond=None)
