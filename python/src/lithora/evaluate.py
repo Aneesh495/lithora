@@ -100,6 +100,14 @@ def velocity_metrics(
     """Compute velocity error metrics for one test set."""
     pred = np.asarray(pred_en, float).reshape(-1, 2)
     true = np.asarray(true_en, float).reshape(-1, 2)
+    if pred.shape != true.shape:
+        raise ValueError("predictions must match the observed station count")
+    std = None if std_en is None else np.asarray(std_en, float).reshape(-1, 2)
+    if std is not None and std.shape != true.shape:
+        raise ValueError("uncertainties must match the observed station count")
+    dist = None if dist_to_train_rad is None else np.asarray(dist_to_train_rad, float).reshape(-1)
+    if dist is not None and dist.size != true.shape[0]:
+        raise ValueError("expected one distance per station")
     err = pred - true
     per_station = np.linalg.norm(err, axis=1)
     rmse = float(np.sqrt(np.mean(per_station**2)))
@@ -117,15 +125,14 @@ def velocity_metrics(
         dir_err = float("nan")
 
     coverage = sharpness = None
-    if std_en is not None:
-        std = np.asarray(std_en, float).reshape(-1, 2)
+    if std is not None:
         within = np.abs(err) <= std
         coverage = float(np.mean(within))
         sharpness = float(np.mean(std))
 
     evd: list[tuple[float, float]] = []
-    if dist_to_train_rad is not None:
-        d_deg = np.degrees(np.asarray(dist_to_train_rad, float).reshape(-1))
+    if dist is not None:
+        d_deg = np.degrees(dist)
         order = np.argsort(d_deg)
         # Bin into quartiles of distance and report mean error per bin.
         bins = np.array_split(order, 4)
