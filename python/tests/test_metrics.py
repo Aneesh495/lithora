@@ -1,6 +1,7 @@
 """Focused tests for velocity metrics edge cases."""
 
 import numpy as np
+import pytest
 
 from lithora.evaluate import velocity_metrics
 
@@ -45,3 +46,18 @@ def test_error_versus_distance_bins():
     # Error should increase with distance bin.
     errs = [e for _, e in m.error_vs_distance]
     assert errs == sorted(errs)
+
+
+@pytest.mark.parametrize("part, hint", [
+    ("prediction", "match the observed station count"),
+    ("uncertainty", "uncertainties must match"),
+    ("distance", "one distance per station"),
+])
+def test_misaligned_station_data_cannot_broadcast_or_drop_rows(part, hint):
+    single = np.zeros((1, 2))
+    pair = np.zeros((2, 2))
+    pred = single if part == "prediction" else pair
+    std = single if part == "uncertainty" else None
+    dist = np.array([0.1]) if part == "distance" else None
+    with pytest.raises(ValueError, match=hint):
+        velocity_metrics(pred, pair, std_en=std, dist_to_train_rad=dist)
