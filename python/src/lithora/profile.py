@@ -43,11 +43,6 @@ class Profile:
     n_empty_bins: int
 
 
-def _unit(v):
-    n = np.linalg.norm(v)
-    return v / n if n > 0 else v
-
-
 def cross_section(
     lat: np.ndarray,
     lon: np.ndarray,
@@ -76,7 +71,12 @@ def cross_section(
     chord = p1 - p0
     along_e = float(np.dot(chord, east0))
     along_n = float(np.dot(chord, north0))
-    along_dir = _unit(np.array([along_e, along_n]))  # (east, north) unit
+    tangent_norm = np.hypot(along_e, along_n)
+    # Identical and antipodal endpoints have zero tangent projection; tolerate
+    # rounding noise from conversion of geographic coordinates to unit vectors.
+    if tangent_norm <= 8 * np.finfo(float).eps:
+        raise ValueError("endpoints must define a unique transect direction")
+    along_dir = np.array([along_e, along_n]) / tangent_norm
     perp_dir = np.array([-along_dir[1], along_dir[0]])  # rotate 90 deg
 
     # Transect length is the great-circle distance between the endpoints.
