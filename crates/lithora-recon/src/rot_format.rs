@@ -127,10 +127,12 @@ fn parse_int(s: &str, line: usize) -> Result<i64, RotParseError> {
         }
         _ => s,
     };
-    integer.parse::<i64>().map_err(|_| RotParseError::BadNumber {
-        line,
-        field: s.to_string(),
-    })
+    integer
+        .parse::<i64>()
+        .map_err(|_| RotParseError::BadNumber {
+            line,
+            field: s.to_string(),
+        })
 }
 
 fn parse_f64(s: &str, line: usize) -> Result<f64, RotParseError> {
@@ -224,7 +226,10 @@ mod tests {
             "801 0.0 0.0 inf 0.0 701",
             "801 0.0 0.0 0.0 -inf 701",
         ] {
-            assert!(matches!(parse_rot(text), Err(RotParseError::BadNumber { line: 1, .. })));
+            assert!(matches!(
+                parse_rot(text),
+                Err(RotParseError::BadNumber { line: 1, .. })
+            ));
         }
     }
 
