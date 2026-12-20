@@ -120,19 +120,27 @@ fn strip_comment(line: &str) -> &str {
 }
 
 fn parse_int(s: &str, line: usize) -> Result<i64, RotParseError> {
-    s.parse::<i64>()
-        .or_else(|_| s.parse::<f64>().map(|v| v as i64))
-        .map_err(|_| RotParseError::BadNumber {
-            line,
-            field: s.to_string(),
-        })
-}
-
-fn parse_f64(s: &str, line: usize) -> Result<f64, RotParseError> {
-    s.parse::<f64>().map_err(|_| RotParseError::BadNumber {
+    // Keep decimal spellings such as 801.0 without rounding through f64.
+    let integer = match s.split_once('.') {
+        Some((whole, fraction)) if !fraction.is_empty() && fraction.bytes().all(|b| b == b'0') => {
+            whole
+        }
+        _ => s,
+    };
+    integer.parse::<i64>().map_err(|_| RotParseError::BadNumber {
         line,
         field: s.to_string(),
     })
+}
+
+fn parse_f64(s: &str, line: usize) -> Result<f64, RotParseError> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| RotParseError::BadNumber {
+            line,
+            field: s.to_string(),
+        })
 }
 
 #[cfg(test)]
@@ -195,6 +203,29 @@ mod tests {
     fn too_few_fields_rejected() {
         let err = parse_rot("801 0.0 0.0").unwrap_err();
         assert!(matches!(err, RotParseError::TooFewFields { .. }));
+    }
+
+    #[test]
+    fn plate_ids_must_be_exact_integers() {
+        for id in ["801.5", "NaN", "inf", "9223372036854775808.0"] {
+            let text = format!("# header\n{id} 0.0 0.0 0.0 0.0 701");
+            let err = parse_rot(&text).unwrap_err();
+            assert!(matches!(err, RotParseError::BadNumber { line: 2, field } if field == id));
+        }
+        let records = parse_rot("9007199254740993.0 0.0 0.0 0.0 0.0 701").unwrap();
+        assert_eq!(records[0].moving_plate, 9007199254740993);
+        assert_eq!(records[0].fixed_plate, 701);
+    }
+
+    #[test]
+    fn rotation_fields_reject_nonfinite_numbers() {
+        for text in [
+            "801 NaN 0.0 0.0 0.0 701",
+            "801 0.0 0.0 inf 0.0 701",
+            "801 0.0 0.0 0.0 -inf 701",
+        ] {
+            assert!(matches!(parse_rot(text), Err(RotParseError::BadNumber { line: 1, .. })));
+        }
     }
 
     #[test]
