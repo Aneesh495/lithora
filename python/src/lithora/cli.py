@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 import json
 import os
 import sys
@@ -180,8 +181,7 @@ def cmd_strain(args):
     a = field.arrays()
     lat, lon, vel = a["lat"], a["lon"], a["vel_en"]
     near = (np.abs(lat - args.lat) < 4) & (np.abs(lon - args.lon) < 4)
-    scales = [float(s) for s in args.scales.split(",")]
-    results = strain_scale_sweep(args.lat, args.lon, lat[near], lon[near], vel[near], scales)
+    results = strain_scale_sweep(args.lat, args.lon, lat[near], lon[near], vel[near], args.scales)
     print(json.dumps({
         "point": {"lat": args.lat, "lon": args.lon},
         "frame": args.frame,
@@ -289,6 +289,17 @@ def res_omega(ctx):
     return ctx["omega"]
 
 
+def _positive_scales(text: str) -> list[float]:
+    message = "expected comma-separated positive finite scales"
+    try:
+        values = [float(part) for part in text.split(",")]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(message) from exc
+    if any(not math.isfinite(value) or value <= 0 for value in values):
+        raise argparse.ArgumentTypeError(message)
+    return values
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="lithora", description="Lithora inference CLI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -325,7 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--lat", type=float, required=True)
     st.add_argument("--lon", type=float, required=True)
     st.add_argument("--min-years", type=float, default=5.0)
-    st.add_argument("--scales", default="0.3,0.5,1.0,1.5,2.0")
+    st.add_argument("--scales", type=_positive_scales, default="0.3,0.5,1.0,1.5,2.0")
     st.set_defaults(func=cmd_strain)
 
     lro = sub.add_parser("leave-region-out", help="train on one region, test on another")
