@@ -25,10 +25,12 @@ EARTH_RADIUS_M = 6_371_008.8
 def latlon_to_unit(lat_deg: np.ndarray, lon_deg: np.ndarray) -> np.ndarray:
     """Map geographic coordinates to unit vectors.
 
-    Accepts scalars or arrays. Returns an array of shape ``(..., 3)``.
+    Accepts broadcast-compatible scalars or arrays. Returns an array of shape ``(..., 3)``.
     """
-    lat = np.radians(np.asarray(lat_deg, dtype=float))
-    lon = np.radians(np.asarray(lon_deg, dtype=float))
+    lat, lon = np.broadcast_arrays(
+        np.radians(np.asarray(lat_deg, dtype=float)),
+        np.radians(np.asarray(lon_deg, dtype=float)),
+    )
     clat = np.cos(lat)
     return np.stack([clat * np.cos(lon), clat * np.sin(lon), np.sin(lat)], axis=-1)
 
@@ -50,8 +52,10 @@ def local_enu_basis(lat_deg: np.ndarray, lon_deg: np.ndarray) -> tuple[np.ndarra
     in, so converting a Cartesian velocity into east/north components uses
     these. ``up`` equals the position unit vector on a sphere.
     """
-    lat = np.radians(np.asarray(lat_deg, dtype=float))
-    lon = np.radians(np.asarray(lon_deg, dtype=float))
+    lat, lon = np.broadcast_arrays(
+        np.radians(np.asarray(lat_deg, dtype=float)),
+        np.radians(np.asarray(lon_deg, dtype=float)),
+    )
     east = np.stack([-np.sin(lon), np.cos(lon), np.zeros_like(lon)], axis=-1)
     north = np.stack(
         [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)],
