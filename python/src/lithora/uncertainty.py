@@ -59,10 +59,15 @@ def ensemble_spread(predictions: np.ndarray) -> float:
     report the mean per-component standard deviation across members, which is
     the epistemic spread the ensemble exposes.
     """
-    preds = np.asarray(predictions, float).reshape(-1, 2)
+    preds = np.asarray(predictions, float)
+    if preds.ndim != 2 or preds.shape[1] != 2 or not np.all(np.isfinite(preds)):
+        raise ValueError("predictions must be a finite (n_members, 2) array")
     if preds.shape[0] < 2:
         return 0.0
-    return float(np.mean(np.std(preds, axis=0)))
+    scale = np.max(np.abs(preds), axis=0)
+    safe_scale = np.where(scale == 0, 1.0, scale)
+    spread = np.std(preds / safe_scale, axis=0) * safe_scale
+    return float(np.sum(spread / 2.0))
 
 
 def distance_term(dist_to_train_rad: float, scale_rad: float, floor: float, growth: float) -> float:
@@ -74,7 +79,13 @@ def distance_term(dist_to_train_rad: float, scale_rad: float, floor: float, grow
     is labelled as such and used only as a lower bound on epistemic error far
     from data.
     """
-    return float(floor + growth * (dist_to_train_rad / max(scale_rad, 1e-9)))
+    values = np.asarray([dist_to_train_rad, scale_rad, floor, growth], dtype=float)
+    if not np.all(np.isfinite(values)) or np.any(values < 0) or scale_rad <= 0:
+        raise ValueError("distance, floor and growth must be finite and nonnegative; scale must be positive")
+    result = float(floor + growth * (dist_to_train_rad / scale_rad))
+    if not np.isfinite(result):
+        raise ValueError("distance uncertainty is not finite")
+    return result
 
 
 def budget(
@@ -87,13 +98,17 @@ def budget(
     assume_independent: bool = False,
 ) -> UncertaintyBudget:
     """Assemble the uncertainty budget from its separated sources."""
+    if not np.isfinite(aleatoric_mm_yr) or aleatoric_mm_yr < 0:
+        raise ValueError("aleatoric uncertainty must be finite and nonnegative")
     epi_ens = ensemble_spread(ensemble_predictions)
     epi_dist = distance_term(
         dist_to_train_rad, np.radians(distance_scale_deg), distance_floor, distance_growth
     )
     comps = np.array([aleatoric_mm_yr, epi_ens, epi_dist])
     if assume_independent:
-        combined = float(np.sqrt(np.sum(comps**2)))
+        combined = float(np.hypot.reduce(comps))
+        if not np.isfinite(combined):
+            raise ValueError("combined uncertainty is not finite")
     else:
         # Without an independence assumption, do not sum variances; use the
         # dominant component as a conservative combined estimate.
