@@ -46,3 +46,30 @@ def test_aleatoric_and_epistemic_kept_separate():
     # Aleatoric is reported independently of the (zero) epistemic spread.
     assert b.aleatoric == 2.0
     assert b.epistemic_ensemble == 0.0
+
+
+def test_rejects_malformed_and_nonfinite_predictions():
+    for predictions in (np.ones((2, 3)), np.ones(4), np.array([[np.nan, 1.0]]),
+                        np.array([[1.0, np.inf], [2.0, 3.0]])):
+        with np.testing.assert_raises(ValueError):
+            ensemble_spread(predictions)
+
+
+def test_invalid_uncertainty_inputs_rejected():
+    preds = np.array([[1.0, 2.0], [2.0, 3.0]])
+    for value in (-1.0, np.nan, np.inf):
+        with np.testing.assert_raises(ValueError):
+            budget(value, preds, 0.0)
+    for args in ((-1, 1, 0, 1), (1, 0, 0, 1), (1, -1, 0, 1),
+                 (1, 1, -1, 1), (1, 1, 0, -1), (np.nan, 1, 0, 1),
+                 (1, np.inf, 0, 1)):
+        with np.testing.assert_raises(ValueError):
+            distance_term(*args)
+
+def test_large_finite_ensemble_has_finite_spread():
+    predictions = np.array([[1e300, 1e300], [-1e300, -1e300]])
+    assert np.isclose(ensemble_spread(predictions) / 1e300, 1.0)
+
+def test_component_scaling_preserves_small_variations():
+    predictions = np.array([[1e300, 1e-100], [1e300, -1e-100]])
+    assert np.isclose(ensemble_spread(predictions) / 1e-100, 0.5)
