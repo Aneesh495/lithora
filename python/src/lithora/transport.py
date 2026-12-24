@@ -59,14 +59,15 @@ def log_map(center_unit: np.ndarray, other_unit: np.ndarray) -> np.ndarray:
     center_unit = np.asarray(center_unit, float)
     other_unit = np.asarray(other_unit, float)
     dot = np.clip(np.dot(center_unit, other_unit), -1.0, 1.0)
-    angle = np.arccos(dot)
-    if angle < 1e-12:
+    axis = np.cross(center_unit, other_unit)
+    sine = np.linalg.norm(axis)
+    # acos(dot) discards the angle when cos(theta) rounds to 1.
+    # The cross product retains the first-order sine and heading instead.
+    angle = np.arctan2(sine, dot)
+    if angle < 1e-12 or sine < 1e-12:
         return np.zeros(3)
-    direction = other_unit - dot * center_unit
-    n = np.linalg.norm(direction)
-    if n < 1e-12:
-        return np.zeros(3)
-    return (direction / n) * angle
+    direction = np.cross(axis / sine, center_unit)
+    return direction * angle
 
 
 def exp_map(center_unit: np.ndarray, tangent: np.ndarray) -> np.ndarray:
@@ -94,13 +95,12 @@ def parallel_transport(
     to_unit = np.asarray(to_unit, float)
     vec = np.asarray(vec, float)
     dot = np.clip(np.dot(from_unit, to_unit), -1.0, 1.0)
-    angle = np.arccos(dot)
-    if angle < 1e-12:
-        return vec
-    # Axis of the great-circle rotation.
+    # Use the same well-conditioned angle as log_map; the dot product
+    # alone cannot distinguish nearby unit vectors.
     axis = np.cross(from_unit, to_unit)
     axis_norm = np.linalg.norm(axis)
-    if axis_norm < 1e-12:
+    angle = np.arctan2(axis_norm, dot)
+    if angle < 1e-12 or axis_norm < 1e-12:
         return vec
     axis = axis / axis_norm
     # Rodrigues rotation of vec by `angle` about `axis`.
