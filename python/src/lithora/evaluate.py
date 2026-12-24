@@ -22,6 +22,8 @@ Metrics reported per fold and aggregated:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+from numbers import Integral
 
 import numpy as np
 
@@ -155,3 +157,38 @@ def distance_to_training(lat_q, lon_q, lat_t, lon_t) -> np.ndarray:
     """Great-circle distance (radians) from each query to its nearest train."""
     d = great_circle_angles(lat_q, lon_q, lat_t, lon_t)
     return d.min(axis=1)
+
+
+def fold_error_summary(rows: list[tuple[int, int, float]]) -> dict:
+    """Retain station-weighted and equal-fold error with worst-fold support.
+
+    Each row is (fold index, observed station count, vector RMSE). Folds
+    must be disjoint held-out groups; callers supply those counts here.
+    The weighting describes sampled stations/folds, not population risk.
+    """
+    if not rows:
+        raise ValueError("at least one evaluated fold is required")
+    seen = set()
+    normalized = []
+    for fold, n, rmse in rows:
+        if (not isinstance(fold, Integral) or isinstance(fold, bool) or fold < 0
+                or fold in seen or not isinstance(n, Integral) or isinstance(n, bool)
+                or n < 1 or not math.isfinite(rmse) or rmse < 0):
+            raise ValueError("invalid fold error or support")
+        seen.add(fold)
+        normalized.append((int(fold), int(n), float(rmse)))
+    total = sum(n for _, n, _ in normalized)
+    worst = max(normalized, key=lambda v: (v[2], -v[0]))
+    scale = worst[2]
+    if scale == 0:
+        pooled = balanced = 0.0
+    else:
+        pooled = scale * math.sqrt(math.fsum(n/total*(r/scale)**2 for _,n,r in normalized))
+        balanced = scale * math.sqrt(math.fsum((r/scale)**2 for _,_,r in normalized)/len(normalized))
+    return {
+        "station_pooled_rmse": pooled,
+        "balanced_fold_rmse": balanced,
+        "worst_fold": {"fold": worst[0], "stations": worst[1], "rmse": worst[2]},
+        "total_stations": total,
+        "n_folds": len(normalized),
+    }

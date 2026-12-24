@@ -25,7 +25,7 @@ import numpy as np
 from .baselines import LocalRegression, NearestNeighbor, RigidOnly
 from .data.ngl import parse_midas
 from .euler_fit import fit_euler_pole, predict_velocities
-from .evaluate import distance_to_training, spatial_block_folds, velocity_metrics
+from .evaluate import distance_to_training, spatial_block_folds, velocity_metrics, fold_error_summary
 from .gp import GPResidual
 
 # Regional boxes selected by data coverage, not desired conclusions.
@@ -110,7 +110,7 @@ def cmd_spatial_evaluate(args):
     folds = spatial_block_folds(lat, lon, n_folds=args.folds, buffer_deg=args.buffer, seed=0)
     results = {name: [] for name in ["rigid", "nn", "local", "gp"]}
     coverage = []
-    for f in folds:
+    for fold_index, f in enumerate(folds):
         if f.train_idx.size < 10 or f.test_idx.size < 1:
             continue
         tr, te = f.train_idx, f.test_idx
@@ -129,7 +129,7 @@ def cmd_spatial_evaluate(args):
             else:
                 pred = model.predict(lat[te], lon[te])
                 m = velocity_metrics(pred, vel[te], dist_to_train_rad=d2t)
-            results[name].append(m.vector_rmse)
+            results[name].append((fold_index, m.n, m.vector_rmse))
 
     summary = {
         "region": label,
@@ -137,7 +137,8 @@ def cmd_spatial_evaluate(args):
         "n_stations": int(lat.size),
         "n_folds_used": len(results["rigid"]),
         "buffer_deg": args.buffer,
-        "vector_rmse_mm_yr": {k: round(float(np.mean(v)), 3) for k, v in results.items() if v},
+        "vector_rmse_mm_yr": {k: round(float(np.mean([r for _, _, r in v])), 3) for k, v in results.items() if v},
+        "fold_rmse_diagnostics": {k: fold_error_summary(v) for k, v in results.items() if v},
         "gp_mean_1sigma_coverage": round(float(np.mean([c for c in coverage if c is not None])), 3) if coverage else None,
     }
     print(json.dumps(summary, indent=2))
