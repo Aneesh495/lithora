@@ -6,6 +6,16 @@ from lithora.sphere import latlon_to_unit, local_enu_basis, unit_to_latlon
 
 
 class BroadcastTests(unittest.TestCase):
+    def test_inverse_requires_three_finite_nonzero_coordinates(self):
+        for vector in ([1., 2., 3., 4.], [1., 2.], [0., 0., 0.],
+                       [float("inf"), 1., 2.], [[1., 0., 0.], [0., 0., 0.]]):
+            with self.subTest(vector=vector), self.assertRaises(ValueError):
+                unit_to_latlon(vector)
+        lat, lon = unit_to_latlon([2., 2., 0.])
+        np.testing.assert_allclose([lat, lon], [0., 45.])
+        lat, lon = unit_to_latlon([1.7e308, 1.7e308, 1.7e308])
+        np.testing.assert_allclose([lat, lon], [np.degrees(np.arctan2(1., np.sqrt(2.))), 45.])
+
     def test_fixed_latitude_or_longitude(self):
         for lat, lon in ((11., np.array([-30., 0., 170.])),
                          (np.array([-60., 0., 45.]), 30.)):

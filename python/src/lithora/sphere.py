@@ -38,6 +38,13 @@ def latlon_to_unit(lat_deg: np.ndarray, lon_deg: np.ndarray) -> np.ndarray:
 def unit_to_latlon(vec: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Recover (lat_deg, lon_deg) from unit (or non-unit) vectors."""
     vec = np.asarray(vec, dtype=float)
+    if vec.ndim < 1 or vec.shape[-1] != 3 or not np.isfinite(vec).all():
+        raise ValueError("direction requires three finite coordinates")
+    if np.any(np.all(vec == 0, axis=-1)):
+        raise ValueError("zero vectors have no spherical direction")
+    # Normalize by the largest absolute coordinate to avoid intermediate
+    # overflow, preserving the direction even for extreme finite magnitudes.
+    vec = vec / np.max(np.abs(vec), axis=-1, keepdims=True)
     x, y, z = vec[..., 0], vec[..., 1], vec[..., 2]
     r_xy = np.hypot(x, y)
     lat = np.degrees(np.arctan2(z, r_xy))
