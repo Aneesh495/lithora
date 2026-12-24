@@ -100,3 +100,18 @@ def test_distance_to_training():
     lon_t = np.array([0.0, 0.0])
     d = distance_to_training(np.array([5.0]), np.array([0.0]), lat_t, lon_t)
     assert np.degrees(d[0]) > 4.0 and np.degrees(d[0]) < 6.0
+
+
+def test_global_gp_covariance_is_valid_for_wide_angular_length_scale():
+    lat = np.zeros(4)
+    lon = np.array([0., 90., 180., 270.])
+    vel = np.array([[1.,0.],[0.,1.],[-1.,0.],[0.,-1.]])
+    gp = GPResidual.fit(lat, lon, vel, length_scale_deg=120.,
+                        signal_std_mm_yr=1., noise_floor_mm_yr=.001)
+    # Independent chordal Euclidean oracle for the unit equatorial circle.
+    positions = np.column_stack([np.cos(np.radians(lon)), np.sin(np.radians(lon))])
+    dist2 = np.sum((positions[:,None,:]-positions[None,:,:])**2,axis=2)
+    kernel = np.exp(-0.5*dist2/np.radians(120.)**2)
+    np.testing.assert_allclose(gp._l @ gp._l.T, kernel + (1e-6 + 1e-9)*np.eye(4), atol=1e-12)
+    pred,std=gp.predict(lat,lon,return_std=True)
+    assert np.isfinite(pred).all() and np.isfinite(std).all() and np.all(std > 0)
