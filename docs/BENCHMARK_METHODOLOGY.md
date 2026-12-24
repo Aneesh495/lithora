@@ -42,3 +42,12 @@ superseded computation from polluting the cache. The full 12-hour mixed-query
 stress run (gate G12) is declared in `docs/EXPERIMENT_PLAN.md` and uses this
 cache; the diagnostic profile exercises the eviction and generation logic
 through the unit tests.
+
+Spatial evaluation also reports `fold_rmse_diagnostics` per model.
+The existing mean-fold RMSE remains unchanged. Station-pooled RMSE
+weights each fold's squared RMSE by the number of held-out stations,
+while balanced-fold RMSE weights each evaluated fold equally before
+taking a square root. The worst spatial fold includes its station
+count and original fold index, so a small high-error region cannot
+silently disappear in a pooled score. These summaries describe
+evaluated spatial folds, not a population-level guarantee.
