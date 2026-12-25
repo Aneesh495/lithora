@@ -56,3 +56,23 @@ def test_outliers_sorted_by_z():
     outliers = investigate_residuals(ids, lat, lon, vel, cov, dur, z_threshold=3.0)
     zs = [o.robust_z for o in outliers]
     assert zs == sorted(zs, reverse=True)
+
+
+def test_rejects_misaligned_or_invalid_station_provenance():
+    world = make_rigid_plate(n_stations=12, pole_lat_deg=45, pole_lon_deg=20,
+                            rate_deg_per_myr=0.5, region_center=(20, 30),
+                            region_half_width_deg=10, noise_mm_yr=0.2, seed=8)
+    args = ([f"ST{i}" for i in range(12)], world.lat_deg, world.lon_deg,
+            world.vel_en_mm_yr, world.cov_en_mm_yr, np.full(12, 10.))
+    for changed in (
+        (args[0][:-1], *args[1:]),
+        (["ST0"]*12, *args[1:]),
+        (*args[:-1], np.full(12, np.nan)),
+        (*args[:-1], np.ones(11)),
+        (*args[:-1], np.full(12, -1.)),
+    ):
+        with np.testing.assert_raises(ValueError):
+            investigate_residuals(*changed)
+    for threshold in (float("nan"), float("inf"), -1.):
+        with np.testing.assert_raises(ValueError):
+            investigate_residuals(*args, z_threshold=threshold)
