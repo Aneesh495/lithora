@@ -25,7 +25,7 @@ import numpy as np
 from .baselines import LocalRegression, NearestNeighbor, RigidOnly
 from .data.ngl import parse_midas
 from .euler_fit import fit_euler_pole, predict_velocities
-from .evaluate import distance_to_training, spatial_block_folds, velocity_metrics, fold_error_summary
+from .evaluate import distance_to_training, spatial_block_folds, velocity_metrics, fold_error_summary, fold_rank_stability
 from .gp import GPResidual
 
 # Regional boxes selected by data coverage, not desired conclusions.
@@ -139,6 +139,7 @@ def cmd_spatial_evaluate(args):
         "buffer_deg": args.buffer,
         "vector_rmse_mm_yr": {k: round(float(np.mean([r for _, _, r in v])), 3) for k, v in results.items() if v},
         "fold_rmse_diagnostics": {k: fold_error_summary(v) for k, v in results.items() if v},
+        "fold_rank_stability": fold_rank_stability({k: v for k, v in results.items() if v}),
         "gp_mean_1sigma_coverage": round(float(np.mean([c for c in coverage if c is not None])), 3) if coverage else None,
     }
     print(json.dumps(summary, indent=2))

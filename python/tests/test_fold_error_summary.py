@@ -44,6 +44,8 @@ class FoldErrorTests(unittest.TestCase):
         with patch.object(cli,"_load_field",return_value=field), patch.object(cli,"spatial_block_folds",return_value=folds), patch.object(cli,"distance_to_training",side_effect=lambda lat,*a:np.zeros(len(lat))), patch.object(cli.RigidOnly,"fit",return_value=model), patch.object(cli.NearestNeighbor,"fit",return_value=model), patch.object(cli.LocalRegression,"fit",return_value=model), patch.object(cli.GPResidual,"fit",return_value=model), redirect_stdout(io.StringIO()) as out:
             cli.cmd_spatial_evaluate(args)
         report=json.loads(out.getvalue())
+        self.assertEqual(report["fold_rank_stability"]["all_stations"]["winners"], ["gp", "local", "nn", "rigid"])
+        self.assertEqual(report["fold_rank_stability"]["winner_changes"], [])
         for name in ("rigid","nn","local","gp"):
             summary=report["fold_rmse_diagnostics"][name]
             self.assertAlmostEqual(summary["station_pooled_rmse"],10/math.sqrt(101))
