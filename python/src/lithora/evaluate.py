@@ -192,3 +192,39 @@ def fold_error_summary(rows: list[tuple[int, int, float]]) -> dict:
         "total_stations": total,
         "n_folds": len(normalized),
     }
+
+
+def fold_rank_stability(models: dict[str, list[tuple[int, int, float]]]) -> dict:
+    """Compare competing predictors on identical held-out folds.
+
+    A station-weighted winner may depend on one densely sampled region.
+    Report exact numerical ties, and recompute the pooled score with each
+    entire fold excluded. This is a sensitivity audit, not a significance test.
+    """
+    if not models:
+        return {"all_stations": None, "equal_folds": None,
+                "leave_one_fold_out": [], "winner_changes": []}
+    summaries = {name: fold_error_summary(rows) for name, rows in models.items()}
+    supports = [{int(fold): int(n) for fold, n, _ in rows} for rows in models.values()]
+    if any(support != supports[0] for support in supports[1:]):
+        raise ValueError("model rankings need identical fold identities and station supports")
+
+    def winners(values):
+        best = min(values.values())
+        return sorted(name for name, score in values.items() if score == best)
+
+    pooled = {name: summary["station_pooled_rmse"] for name, summary in summaries.items()}
+    balanced = {name: summary["balanced_fold_rmse"] for name, summary in summaries.items()}
+    full_winners = winners(pooled)
+    exclusions = []
+    support = supports[0]
+    if len(support) > 1:
+        for omitted in sorted(support):
+            values = {name: fold_error_summary([row for row in rows if row[0] != omitted])["station_pooled_rmse"]
+                      for name, rows in models.items()}
+            exclusions.append({"omitted_fold": omitted, "omitted_stations": support[omitted],
+                               "pooled_rmse": values, "winners": winners(values)})
+    return {"all_stations": {"pooled_rmse": pooled, "winners": full_winners},
+            "equal_folds": {"balanced_rmse": balanced, "winners": winners(balanced)},
+            "leave_one_fold_out": exclusions,
+            "winner_changes": [row["omitted_fold"] for row in exclusions if row["winners"] != full_winners]}
