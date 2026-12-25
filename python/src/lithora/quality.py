@@ -51,9 +51,15 @@ def flag_stations(
     - ``high_uncertainty``: reported sigma above ``high_sigma_mm_yr`` (a
       descriptive flag, not disqualifying on its own).
     """
-    dur = np.asarray(duration_yr, float).reshape(-1)
-    sig = np.asarray(sigma_mm_yr, float).reshape(-1)
-    spd = np.asarray(speed_mm_yr, float).reshape(-1)
+    # The report is a provenance-sensitive positional join. Reject malformed
+    # rows instead of silently treating an incomparable NaN as eligible.
+    dur = np.asarray(duration_yr, float)
+    sig = np.asarray(sigma_mm_yr, float)
+    spd = np.asarray(speed_mm_yr, float)
+    for values in (dur, sig, spd):
+        if (values.shape != (len(station_ids),) or not np.isfinite(values).all()
+                or (values < 0).any()):
+            raise ValueError("station metadata must align with station IDs and be finite and nonnegative")
     out: list[QualityReport] = []
     for i, sid in enumerate(station_ids):
         flags: list[str] = []

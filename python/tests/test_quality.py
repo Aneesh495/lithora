@@ -40,3 +40,16 @@ def test_clean_station_has_no_flags():
     )
     assert reports[0].flags == []
     assert reports[0].eligible
+
+def test_reject_invalid_or_misaligned_metadata():
+    for durations, sigma, speed in (
+        ([8, 9], [0.5], [14]), ([float("nan")], [0.5], [14]),
+        ([8], [-1], [14]), ([8], [0.5], [float("inf")]),
+        ([8], [0.5], [-1]), ([-1], [0.5], [14]),
+    ):
+        try:
+            flag_stations(["A"],np.array(durations),np.array(sigma),np.array(speed))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid station metadata accepted")
