@@ -54,6 +54,18 @@ def investigate_residuals(
     lon = np.asarray(lon, float).reshape(-1)
     vel = np.asarray(vel_en, float).reshape(-1, 2)
     dur = np.asarray(duration_yr, float).reshape(-1)
+    n = lat.size
+    if (n == 0 or len(station_ids) != n or lon.size != n
+            or vel.shape != (n, 2) or np.shape(cov_en) != (n, 2, 2)
+            or dur.size != n):
+        raise ValueError("station IDs, coordinates, velocities, covariance and duration must align")
+    if (any(not isinstance(s, str) or not s for s in station_ids)
+            or len(set(station_ids)) != n):
+        raise ValueError("station IDs must be nonempty and unique")
+    if not np.all(np.isfinite(dur)) or np.any(dur < 0):
+        raise ValueError("record durations must be finite and nonnegative")
+    if np.ndim(z_threshold) != 0 or not np.isfinite(z_threshold) or z_threshold < 0:
+        raise ValueError("outlier threshold must be finite and nonnegative")
 
     fit = fit_euler_pole(lat, lon, vel, cov_en)
     pred = predict_velocities(fit.omega, lat, lon)
