@@ -60,6 +60,11 @@ def flag_stations(
         if (values.shape != (len(station_ids),) or not np.isfinite(values).all()
                 or (values < 0).any()):
             raise ValueError("station metadata must align with station IDs and be finite and nonnegative")
+    thresholds = (min_years, max_speed_mm_yr, high_sigma_mm_yr)
+    if any(isinstance(value, (bool, np.bool_)) or
+           not isinstance(value, (int, float, np.integer, np.floating)) or
+           not np.isfinite(value) or value < 0 for value in thresholds):
+        raise ValueError("station quality thresholds must be finite nonnegative numbers")
     out: list[QualityReport] = []
     for i, sid in enumerate(station_ids):
         flags: list[str] = []

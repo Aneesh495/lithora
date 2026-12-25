@@ -53,3 +53,14 @@ def test_reject_invalid_or_misaligned_metadata():
             pass
         else:
             raise AssertionError("invalid station metadata accepted")
+
+def test_quality_thresholds_cannot_silently_disable_flags():
+    for key in ("min_years", "max_speed_mm_yr", "high_sigma_mm_yr"):
+        for invalid in (float("nan"), float("inf"), -1., True, "10"):
+            with np.testing.assert_raises(ValueError):
+                flag_stations(["A"], [5.], [3.], [200.], **{key: invalid})
+    report = flag_stations(["A"], [5.], [3.], [200.])[0]
+    assert report.eligible and not report.flags
+    report = flag_stations(["A"], [5.], [3.], [200.],
+                           min_years=6., max_speed_mm_yr=199., high_sigma_mm_yr=2.)[0]
+    assert report.flags == ["short_record", "implausible_speed", "high_uncertainty"]
