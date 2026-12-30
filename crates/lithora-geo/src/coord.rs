@@ -47,9 +47,20 @@ impl LatLon {
     /// not defined; we return 0 there, which callers should treat as a flag
     /// rather than a meaningful bearing.
     pub fn from_vec(v: Vec3) -> Self {
+        let scale = v.x.abs().max(v.y.abs()).max(v.z.abs());
+        let v = if scale.is_finite() && scale > 0.0 && !(1e-150..=1e150).contains(&scale) {
+            // Coordinates depend on direction, not the vector's magnitude.
+            Vec3::new(v.x / scale, v.y / scale, v.z / scale)
+        } else {
+            v
+        };
         let r_xy = (v.x * v.x + v.y * v.y).sqrt();
         let lat = v.z.atan2(r_xy);
-        let lon = if r_xy < 1e-15 { 0.0 } else { v.y.atan2(v.x) };
+        let lon = if r_xy == 0.0 || r_xy < 1e-15 * v.norm() {
+            0.0
+        } else {
+            v.y.atan2(v.x)
+        };
         LatLon {
             lat_deg: Degrees::from_radians(lat).0,
             lon_deg: normalize_lon_deg(Degrees::from_radians(lon).0),
