@@ -47,9 +47,20 @@ impl LatLon {
     /// not defined; we return 0 there, which callers should treat as a flag
     /// rather than a meaningful bearing.
     pub fn from_vec(v: Vec3) -> Self {
+        let scale = v.x.abs().max(v.y.abs()).max(v.z.abs());
+        let v = if scale.is_finite() && scale > 0.0 && !(1e-150..=1e150).contains(&scale) {
+            // Coordinates depend on direction, not the vector's magnitude.
+            Vec3::new(v.x / scale, v.y / scale, v.z / scale)
+        } else {
+            v
+        };
         let r_xy = (v.x * v.x + v.y * v.y).sqrt();
         let lat = v.z.atan2(r_xy);
-        let lon = if r_xy < 1e-15 { 0.0 } else { v.y.atan2(v.x) };
+        let lon = if r_xy == 0.0 || r_xy < 1e-15 * v.norm() {
+            0.0
+        } else {
+            v.y.atan2(v.x)
+        };
         LatLon {
             lat_deg: Degrees::from_radians(lat).0,
             lon_deg: normalize_lon_deg(Degrees::from_radians(lon).0),
@@ -104,5 +115,22 @@ mod tests {
         let v = Vec3::new(0.0, 0.0, 1.0);
         let ll = LatLon::from_vec(v);
         assert!((ll.lat_deg - 90.0).abs() < 1e-9);
+    }
+    #[test]
+    fn geographic_direction_is_independent_of_vector_magnitude() {
+        for point in [LatLon::new(37.5, -122.3), LatLon::new(-29.0, 145.0)] {
+            let unit = point.to_unit_vec();
+            for scale in [1e-200, 1e200] {
+                let back = LatLon::from_vec(unit.scale(scale));
+                assert!(
+                    (point.lat_deg - back.lat_deg).abs() < 1e-10,
+                    "latitude scale={scale:e}"
+                );
+                assert!(
+                    (point.lon_deg - back.lon_deg).abs() < 1e-10,
+                    "longitude scale={scale:e}"
+                );
+            }
+        }
     }
 }

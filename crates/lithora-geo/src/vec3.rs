@@ -50,7 +50,14 @@ impl Vec3 {
 
     #[inline]
     pub fn norm(self) -> f64 {
-        self.norm_sq().sqrt()
+        let squared = self.norm_sq();
+        if squared.is_finite() && squared >= f64::MIN_POSITIVE {
+            squared.sqrt()
+        } else {
+            // Squaring may overflow or underflow long before the vector
+            // magnitude itself is unrepresentable.
+            self.x.hypot(self.y).hypot(self.z)
+        }
     }
 
     #[inline]
@@ -92,12 +99,21 @@ impl Vec3 {
     /// reliably, which the caller must handle rather than producing NaNs.
     #[inline]
     pub fn normalized(self) -> Option<Vec3> {
+        if !self.x.is_finite() || !self.y.is_finite() || !self.z.is_finite() {
+            return None;
+        }
         let n = self.norm();
         if n < 1e-300 {
-            None
-        } else {
-            Some(self.scale(1.0 / n))
+            return None;
         }
+        if n.is_finite() {
+            return Some(self.scale(1.0 / n));
+        }
+        // A finite vector can have an infinite represented norm. Scale
+        // components before forming its direction instead of multiplying by zero.
+        let m = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        let scaled = Vec3::new(self.x / m, self.y / m, self.z / m);
+        Some(scaled.scale(1.0 / scaled.norm()))
     }
 
     /// Angle between two vectors in radians, computed with `atan2` of the
@@ -106,6 +122,15 @@ impl Vec3 {
     /// the naive `acos(dot/(|a||b|))` form which loses precision near 0 and
     /// pi and can produce NaN from rounding past +/-1.
     pub fn angle_to(self, o: Vec3) -> f64 {
+        let a_scale = self.x.abs().max(self.y.abs()).max(self.z.abs());
+        let b_scale = o.x.abs().max(o.y.abs()).max(o.z.abs());
+        // Keep the common unit/ECEF route bit-for-bit where products are
+        // representable; use unit directions for extreme finite magnitudes.
+        if !(1e-150..=1e150).contains(&a_scale) || !(1e-150..=1e150).contains(&b_scale) {
+            if let (Some(a), Some(b)) = (self.normalized(), o.normalized()) {
+                return a.cross(b).norm().atan2(a.dot(b));
+            }
+        }
         let cross_mag = self.cross(o).norm();
         let dot = self.dot(o);
         cross_mag.atan2(dot)
@@ -145,5 +170,23 @@ mod tests {
     #[test]
     fn zero_vector_has_no_direction() {
         assert!(Vec3::ZERO.normalized().is_none());
+    }
+    #[test]
+    fn direction_and_angle_are_scale_invariant_at_finite_extremes() {
+        let a = Vec3::new(2.0, -3.0, 4.0);
+        let b = Vec3::new(-1.0, 2.0, 1.5);
+        let expected = a.normalized().unwrap();
+        let angle = a.angle_to(b);
+        for scale in [1e-200, 1e200] {
+            let scaled = a.scale(scale);
+            let observed = scaled.normalized().expect("finite nonzero direction");
+            assert!(observed.sub(expected).norm() < 1e-14, "scale={scale:e}");
+            assert!(
+                (scaled.angle_to(b.scale(scale)) - angle).abs() < 1e-14,
+                "angle scale={scale:e}"
+            );
+        }
+        assert!(Vec3::new(f64::NAN, 1.0, 2.0).normalized().is_none());
+        assert!(Vec3::new(f64::INFINITY, 1.0, 2.0).normalized().is_none());
     }
 }
