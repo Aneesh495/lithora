@@ -195,13 +195,10 @@ mod tests {
         let ev = stage_angular_velocity(Rotation::IDENTITY, AgeMa(2.0), young, AgeMa(0.0))
             .expect("nonzero tiny rotations have a defined angular velocity");
         assert!((ev.omega.z / (angle / 2.0) - 1.0).abs() < 1e-12);
-        assert!(stage_angular_velocity(
-            Rotation::IDENTITY,
-            AgeMa(f64::NAN),
-            young,
-            AgeMa(0.0)
-        )
-        .is_none());
+        assert!(
+            stage_angular_velocity(Rotation::IDENTITY, AgeMa(f64::NAN), young, AgeMa(0.0))
+                .is_none()
+        );
     }
 
     #[test]
