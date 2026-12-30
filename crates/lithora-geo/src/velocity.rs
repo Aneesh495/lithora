@@ -167,6 +167,44 @@ mod tests {
     }
 
     #[test]
+    fn stationary_stage_returns_zero_velocity_over_a_real_interval() {
+        let stationary = stage_angular_velocity(
+            Rotation::IDENTITY,
+            AgeMa(5.0),
+            Rotation::IDENTITY,
+            AgeMa(1.0),
+        )
+        .expect("a stationary plate has a defined zero velocity");
+        assert_eq!(stationary.omega, Vec3::ZERO);
+        assert_eq!(
+            stage_speed_mm_per_yr(
+                Rotation::IDENTITY,
+                AgeMa(5.0),
+                Rotation::IDENTITY,
+                AgeMa(1.0),
+                Vec3::new(1.0, 0.0, 0.0),
+            ),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn tiny_stage_retains_angular_rate_and_invalid_interval_is_rejected() {
+        let angle = 1e-200;
+        let young = Rotation::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), angle);
+        let ev = stage_angular_velocity(Rotation::IDENTITY, AgeMa(2.0), young, AgeMa(0.0))
+            .expect("nonzero tiny rotations have a defined angular velocity");
+        assert!((ev.omega.z / (angle / 2.0) - 1.0).abs() < 1e-12);
+        assert!(stage_angular_velocity(
+            Rotation::IDENTITY,
+            AgeMa(f64::NAN),
+            young,
+            AgeMa(0.0)
+        )
+        .is_none());
+    }
+
+    #[test]
     fn zero_interval_has_no_velocity() {
         assert!(stage_angular_velocity(
             Rotation::IDENTITY,
