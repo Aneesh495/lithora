@@ -146,4 +146,21 @@ mod tests {
     fn zero_vector_has_no_direction() {
         assert!(Vec3::ZERO.normalized().is_none());
     }
+    #[test]
+    fn direction_and_angle_are_scale_invariant_at_finite_extremes() {
+        let a = Vec3::new(2.0, -3.0, 4.0);
+        let b = Vec3::new(-1.0, 2.0, 1.5);
+        let expected = a.normalized().unwrap();
+        let angle = a.angle_to(b);
+        for scale in [1e-200, 1e200] {
+            let scaled = a.scale(scale);
+            let observed = scaled.normalized().expect("finite nonzero direction");
+            assert!(observed.sub(expected).norm() < 1e-14, "scale={scale:e}");
+            assert!((scaled.angle_to(b.scale(scale)) - angle).abs() < 1e-14,
+                "angle scale={scale:e}");
+        }
+        assert!(Vec3::new(f64::NAN, 1.0, 2.0).normalized().is_none());
+        assert!(Vec3::new(f64::INFINITY, 1.0, 2.0).normalized().is_none());
+    }
+
 }
