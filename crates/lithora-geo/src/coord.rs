@@ -111,10 +111,15 @@ mod tests {
             let unit = point.to_unit_vec();
             for scale in [1e-200, 1e200] {
                 let back = LatLon::from_vec(unit.scale(scale));
-                assert!((point.lat_deg - back.lat_deg).abs() < 1e-10, "latitude scale={scale:e}");
-                assert!((point.lon_deg - back.lon_deg).abs() < 1e-10, "longitude scale={scale:e}");
+                assert!(
+                    (point.lat_deg - back.lat_deg).abs() < 1e-10,
+                    "latitude scale={scale:e}"
+                );
+                assert!(
+                    (point.lon_deg - back.lon_deg).abs() < 1e-10,
+                    "longitude scale={scale:e}"
+                );
             }
         }
     }
-
 }

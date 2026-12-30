@@ -156,11 +156,12 @@ mod tests {
             let scaled = a.scale(scale);
             let observed = scaled.normalized().expect("finite nonzero direction");
             assert!(observed.sub(expected).norm() < 1e-14, "scale={scale:e}");
-            assert!((scaled.angle_to(b.scale(scale)) - angle).abs() < 1e-14,
-                "angle scale={scale:e}");
+            assert!(
+                (scaled.angle_to(b.scale(scale)) - angle).abs() < 1e-14,
+                "angle scale={scale:e}"
+            );
         }
         assert!(Vec3::new(f64::NAN, 1.0, 2.0).normalized().is_none());
         assert!(Vec3::new(f64::INFINITY, 1.0, 2.0).normalized().is_none());
     }
-
 }
