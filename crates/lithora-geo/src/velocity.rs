@@ -68,7 +68,7 @@ pub fn stage_rotation(r_old: Rotation, r_young: Rotation) -> Rotation {
 }
 
 /// Average angular velocity over a stage, as an Euler vector in rad/Myr.
-/// Returns `None` when the two ages coincide (no interval).
+/// Returns `None` for coincident or nonfinite intervals; a stationary stage is zero.
 pub fn stage_angular_velocity(
     r_old: Rotation,
     age_old: AgeMa,
@@ -76,14 +76,24 @@ pub fn stage_angular_velocity(
     age_young: AgeMa,
 ) -> Option<EulerVector> {
     let dt = age_old.0 - age_young.0;
-    if dt.abs() < 1e-12 {
+    if !dt.is_finite() || dt.abs() < 1e-12 {
         return None;
     }
     let stage = stage_rotation(r_old, r_young);
-    let axis = stage.axis()?;
-    let rate = stage.angle_rad() / dt;
+    // The rotation vector is defined even when the Euler axis is not:
+    // a stationary stage has exactly zero angular velocity. Compute its
+    // magnitude with hypot to retain subnormal squared components.
+    let vector = Vec3::new(stage.x, stage.y, stage.z);
+    let norm = vector.x.hypot(vector.y).hypot(vector.z);
+    if !norm.is_finite() || !stage.w.is_finite() {
+        return None;
+    }
+    if norm == 0.0 {
+        return Some(EulerVector { omega: Vec3::ZERO });
+    }
+    let angle = 2.0 * norm.atan2(stage.w);
     Some(EulerVector {
-        omega: axis.scale(rate),
+        omega: vector.scale((angle / norm) / dt),
     })
 }
 
