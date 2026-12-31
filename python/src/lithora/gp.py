@@ -116,6 +116,46 @@ class GPResidual:
             _alpha=alpha, _l=l, _noise_cov=mean_noise, _block=not isotropic,
         )
 
+    def log_marginal_likelihood(self) -> float:
+        """Conditional residual log likelihood under the factored noise model."""
+        quadratic = float(np.sum(self.residual_en * self._alpha))
+        logdet = 2.0 * float(np.log(np.diag(self._l)).sum())
+        if not self._block:
+            logdet *= 2.0  # independent east and north factors
+        return -0.5 * (quadratic + logdet + 2*self.lat.size*np.log(2*np.pi))
+
+    @classmethod
+    def fit_grid(cls, lat, lon, vel_en, cov_en=None, *,
+                 length_scales_deg, signal_stds_mm_yr, noise_floor_mm_yr=0.5):
+        """Select the best of at most 16 distinct training-only parameter pairs.
+
+        Returns the selected GP and the candidate score records. Ordering and
+        ties are deterministic. The likelihood is conditional on the fitted
+        rigid trend, not a marginal likelihood over Euler parameters.
+        """
+        lengths = sorted(set(float(v) for v in length_scales_deg))
+        signals = sorted(set(float(v) for v in signal_stds_mm_yr))
+        if not lengths or not signals or len(lengths)*len(signals) > 16:
+            raise ValueError("GP grid requires 1 to 16 distinct parameter pairs")
+        if not all(np.isfinite(v) and v > 0 for v in lengths + signals):
+            raise ValueError("GP grid parameters must be positive and finite")
+        records = []
+        best = None
+        best_score = -np.inf
+        for length in lengths:
+            for signal in signals:
+                model = cls.fit(lat, lon, vel_en, cov_en,
+                                length_scale_deg=length, signal_std_mm_yr=signal,
+                                noise_floor_mm_yr=noise_floor_mm_yr)
+                score = model.log_marginal_likelihood()
+                if not np.isfinite(score):
+                    raise ArithmeticError("GP grid likelihood is not finite")
+                records.append({"length_scale_deg": length, "signal_std_mm_yr": signal,
+                                "log_likelihood": score})
+                if score > best_score:
+                    best, best_score = model, score
+        return best, records
+
     def predict(self, lat_q, lon_q, return_std: bool = False, *,
                 return_cov: bool = False, include_observation_noise: bool = True):
         """Predict velocities and optionally marginal standard deviations or 2x2 blocks.

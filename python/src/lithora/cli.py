@@ -99,6 +99,14 @@ def cmd_fit_plates(args):
 
 
 def cmd_spatial_evaluate(args):
+    lengths = getattr(args, "gp_length_scales", None)
+    signals = getattr(args, "gp_signal_stds", None)
+    tune_gp = lengths is not None or signals is not None
+    lengths = lengths if lengths is not None else [4.0]
+    signals = signals if signals is not None else [2.0]
+    if len(set(lengths))*len(set(signals)) > 16:
+        print("error: GP grid is limited to 16 distinct parameter pairs", file=sys.stderr)
+        return 2
     field = _load_field(args.frame).eligible(args.min_years)
     a = field.arrays()
     mask, label = _region_mask(a["lat"], a["lon"], args.region)
@@ -110,15 +118,25 @@ def cmd_spatial_evaluate(args):
     folds = spatial_block_folds(lat, lon, n_folds=args.folds, buffer_deg=args.buffer, seed=0)
     results = {name: [] for name in ["rigid", "nn", "local", "gp"]}
     coverage = []
+    gp_selection = []
     for fold_index, f in enumerate(folds):
         if f.train_idx.size < 10 or f.test_idx.size < 1:
             continue
         tr, te = f.train_idx, f.test_idx
+        if tune_gp:
+            gp, scores = GPResidual.fit_grid(lat[tr], lon[tr], vel[tr], cov[tr],
+                                              length_scales_deg=lengths,
+                                              signal_stds_mm_yr=signals)
+            gp_selection.append({"fold": fold_index, "n_train": int(tr.size),
+                                 "selected": max(scores, key=lambda record: record["log_likelihood"]),
+                                 "candidates": scores})
+        else:
+            gp = GPResidual.fit(lat[tr], lon[tr], vel[tr], cov[tr])
         models = {
             "rigid": RigidOnly.fit(lat[tr], lon[tr], vel[tr], cov[tr]),
             "nn": NearestNeighbor.fit(lat[tr], lon[tr], vel[tr], cov[tr]),
             "local": LocalRegression.fit(lat[tr], lon[tr], vel[tr], cov[tr], bandwidth_deg=args.bandwidth),
-            "gp": GPResidual.fit(lat[tr], lon[tr], vel[tr], cov[tr]),
+            "gp": gp,
         }
         d2t = distance_to_training(lat[te], lon[te], lat[tr], lon[tr])
         for name, model in models.items():
@@ -142,6 +160,8 @@ def cmd_spatial_evaluate(args):
         "fold_rank_stability": fold_rank_stability({k: v for k, v in results.items() if v}),
         "gp_mean_1sigma_coverage": round(float(np.mean([c for c in coverage if c is not None])), 3) if coverage else None,
     }
+    if tune_gp:
+        summary['gp_selection'] = gp_selection
     print(json.dumps(summary, indent=2))
 
 
@@ -325,6 +345,8 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--folds", type=int, default=5)
     e.add_argument("--buffer", type=float, default=0.5)
     e.add_argument("--bandwidth", type=float, default=2.0)
+    e.add_argument("--gp-length-scales", type=_positive_scales, help="training-only GP length scale grid, degrees")
+    e.add_argument("--gp-signal-stds", type=_positive_scales, help="training-only GP signal standard deviations, mm/yr")
     e.set_defaults(func=cmd_spatial_evaluate)
 
     ol = sub.add_parser("outliers", help="flag residual outliers in a region")
