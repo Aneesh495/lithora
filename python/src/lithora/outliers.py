@@ -79,26 +79,29 @@ def investigate_residuals(
 
     sig = np.sqrt(0.5 * (np.asarray(cov_en)[:, 0, 0] + np.asarray(cov_en)[:, 1, 1]))
 
+    flagged = np.flatnonzero(z >= z_threshold)
+    if flagged.size == 0:
+        return []
+    uncertainty_cutoff = 2.0 * np.median(sig)
     out: list[ResidualOutlier] = []
-    for i in range(lat.size):
-        if z[i] >= z_threshold:
-            notes = []
-            if dur[i] < 5.0:
-                notes.append("short record")
-            if sig[i] > 2.0 * np.median(sig):
-                notes.append("high reported uncertainty")
-            note = "; ".join(notes) if notes else "check for offsets, nearby events, monument issues"
-            out.append(
-                ResidualOutlier(
-                    station_id=station_ids[i],
-                    lat=float(lat[i]),
-                    lon=float(lon[i]),
-                    residual_speed_mm_yr=float(resid_speed[i]),
-                    robust_z=float(z[i]),
-                    duration_yr=float(dur[i]),
-                    sigma_mm_yr=float(sig[i]),
-                    note=note,
-                )
+    for i in flagged:
+        notes = []
+        if dur[i] < 5.0:
+            notes.append("short record")
+        if sig[i] > uncertainty_cutoff:
+            notes.append("high reported uncertainty")
+        note = "; ".join(notes) if notes else "check for offsets, nearby events, monument issues"
+        out.append(
+            ResidualOutlier(
+                station_id=station_ids[i],
+                lat=float(lat[i]),
+                lon=float(lon[i]),
+                residual_speed_mm_yr=float(resid_speed[i]),
+                robust_z=float(z[i]),
+                duration_yr=float(dur[i]),
+                sigma_mm_yr=float(sig[i]),
+                note=note,
             )
+        )
     out.sort(key=lambda o: o.robust_z, reverse=True)
     return out
