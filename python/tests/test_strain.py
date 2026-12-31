@@ -69,3 +69,45 @@ def test_scale_sweep_changes_result():
     assert all(r.exx > 10 for r in results)
     # The smoothing scale is recorded on each result.
     assert [r.smoothing_scale_deg for r in results] == [0.3, 0.6, 1.0]
+
+
+def test_dateline_affine_tensor_is_representation_invariant():
+    clat, clon = 32.0, 179.95
+    lat, unwrapped = _grid(clat, clon, half_deg=0.4, n=13)
+    # Derive velocities before converting the same stations to signed longitudes.
+    x = np.radians(unwrapped - clon) * np.cos(np.radians(clat)) * EARTH_RADIUS_M
+    y = np.radians(lat - clat) * EARTH_RADIUS_M
+    vel = np.stack([5.0 + 50e-6 * x + 20e-6 * y,
+                    -8.0 - 10e-6 * x - 30e-6 * y], axis=1)
+    wrapped = (unwrapped + 180.0) % 360.0 - 180.0
+    for query, longitude in [(clon, wrapped), (clon - 360.0, wrapped), (clon, unwrapped)]:
+        result = strain_rate_at(clat, query, lat, longitude, vel, 0.5)
+        np.testing.assert_allclose([result.exx, result.eyy, result.exy], [50, -30, 5], atol=1e-7, rtol=0)
+
+
+def test_scaled_weighted_fit_preserves_gradient_at_small_physical_scale():
+    lat, lon = _grid(0.0, 0.0, half_deg=1e-7, n=13)
+    x = np.radians(lon) * EARTH_RADIUS_M
+    y = np.radians(lat) * EARTH_RADIUS_M
+    vel = np.stack([1.0 + 70e-6 * x + 12e-6 * y,
+                    -2.0 + 8e-6 * x - 20e-6 * y], axis=1)
+    result = strain_rate_at(0.0, 0.0, lat, lon, vel, 1e-7)
+    np.testing.assert_allclose([result.exx, result.eyy, result.exy], [70, -20, 10], atol=1e-5, rtol=0)
+
+
+def test_collinear_support_does_not_certify_a_two_dimensional_gradient():
+    lon = np.linspace(-0.4, 0.4, 11)
+    lat = np.zeros_like(lon)
+    x = np.radians(lon) * EARTH_RADIUS_M
+    vel = np.stack([40e-6 * x, np.zeros_like(x)], axis=1)
+    result = strain_rate_at(0.0, 0.0, lat, lon, vel, 0.5)
+    assert result.n_effective >= 3
+    assert result.exx == result.eyy == result.exy == 0.0
+    assert not getattr(result, "estimable", True)
+
+
+def test_principal_axis_uses_azimuth_east_of_north():
+    lat, lon = _grid(0.0, 0.0)
+    vel = np.stack([50e-6 * np.radians(lon) * EARTH_RADIUS_M, np.zeros_like(lat)], axis=1)
+    result = strain_rate_at(0.0, 0.0, lat, lon, vel, 0.5)
+    assert abs(result.principal_angle_deg - 90.0) < 1e-8

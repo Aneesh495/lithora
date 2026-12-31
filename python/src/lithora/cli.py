@@ -177,12 +177,12 @@ def cmd_outliers(args):
 
 def cmd_strain(args):
     """Estimate the strain-rate tensor at a point across smoothing scales."""
-    from .strain import strain_scale_sweep
+    from .strain import longitude_delta_deg, strain_scale_sweep
 
     field = _load_field(args.frame).eligible(args.min_years)
     a = field.arrays()
     lat, lon, vel = a["lat"], a["lon"], a["vel_en"]
-    near = (np.abs(lat - args.lat) < 4) & (np.abs(lon - args.lon) < 4)
+    near = (np.abs(lat - args.lat) < 4) & (np.abs(longitude_delta_deg(lon, args.lon)) < 4)
     results = strain_scale_sweep(args.lat, args.lon, lat[near], lon[near], vel[near], args.scales)
     print(json.dumps({
         "point": {"lat": args.lat, "lon": args.lon},
@@ -191,6 +191,7 @@ def cmd_strain(args):
         "sweep": [
             {
                 "scale_deg": r.smoothing_scale_deg,
+                "estimable": r.estimable,
                 "dilatation": round(r.dilatation, 2),
                 "max_shear": round(r.max_shear, 2),
                 "principal_azimuth_deg": round(r.principal_angle_deg, 1),
