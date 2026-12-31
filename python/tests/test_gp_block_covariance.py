@@ -75,3 +75,48 @@ def test_isotropic_heteroscedastic_path_matches_block_reference():
     np.testing.assert_allclose(actual_mean, expected_mean, atol=1e-9)
     np.testing.assert_allclose(actual_std**2, np.diagonal(expected_cov,axis1=1,axis2=2), atol=1e-9)
     assert gp._l.shape == (len(lat),len(lat))
+
+
+def test_full_marginal_covariances_and_latent_measurement_split():
+    lat, lon, vel, cov, qlat, qlon = _fixture()
+    for signed in [1., -1.]:
+        noise = cov.copy()
+        noise[:,0,1] *= signed
+        noise[:,1,0] *= signed
+        gp = GPResidual.fit(lat, lon, vel, noise, length_scale_deg=12., noise_floor_mm_yr=.1)
+        for include_noise in [True, False]:
+            mean, expected = _oracle(gp, lat, lon, vel, noise, qlat, qlon, include_noise)
+            got, blocks = gp.predict(qlat, qlon, return_cov=True, include_observation_noise=include_noise)
+            np.testing.assert_allclose(got, mean, atol=1e-9)
+            np.testing.assert_allclose(blocks, expected, atol=1e-9)
+            assert np.linalg.eigvalsh(blocks).min() >= -1e-12
+        _, observed = gp.predict(qlat, qlon, return_cov=True)
+        _, latent = gp.predict(qlat, qlon, return_cov=True, include_observation_noise=False)
+        np.testing.assert_allclose(observed-latent, np.broadcast_to(noise.mean(axis=0), observed.shape), atol=1e-10)
+        assert np.max(np.abs(latent[:,0,1])) > 1e-5
+        with pytest.raises(ValueError):
+            gp.predict(qlat, qlon, return_std=True, return_cov=True)
+
+
+def test_noise_eigenvalue_floor_and_invalid_blocks():
+    lat, lon, vel, cov, qlat, qlon = _fixture()
+    noise = cov.copy()
+    noise[0] = [[1.,1.],[1.,1.]]
+    floored = noise.copy()
+    # Eigenvalues of this rank-one block are 0 and 2; only the
+    # orthogonal null-space variance is raised to 0.25.
+    floored[0] = [[1.125,.875],[.875,1.125]]
+    gp = GPResidual.fit(lat, lon, vel, noise, length_scale_deg=12., noise_floor_mm_yr=.5)
+    # Other blocks also get the same explicit eigenvalue floor.
+    for i in range(1,len(noise)):
+        vals, vecs = np.linalg.eigh(noise[i])
+        floored[i] = (vecs*np.maximum(vals,.25))@vecs.T
+    expected, cov_expected = _oracle(gp, lat, lon, vel, floored, qlat, qlon)
+    actual, actual_cov = gp.predict(qlat, qlon, return_cov=True)
+    np.testing.assert_allclose(actual, expected, atol=1e-9)
+    np.testing.assert_allclose(actual_cov, cov_expected, atol=1e-9)
+    for bad in [np.array([[1.,2.],[2.,1.]]), np.array([[1.,.2],[.3,1.]]), np.array([[np.nan,0.],[0.,1.]])]:
+        invalid = cov.copy()
+        invalid[0] = bad
+        with pytest.raises(ValueError):
+            GPResidual.fit(lat, lon, vel, invalid)

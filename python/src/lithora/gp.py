@@ -1,15 +1,9 @@
-"""A covariance-aware Gaussian-process baseline for the residual field (L15).
+"""Exact Gaussian-process residual baseline with station covariance blocks.
 
-This fits an independent GP to each horizontal residual component (east,
-north) using a squared-exponential kernel over unit-sphere chordal distance. Unlike
-the local regression, the GP gives a predictive variance, so it is the natural
-calibrated non-learned reference for the uncertainty comparisons (G08).
-
-The implementation is deliberately small and exact: it forms the training
-kernel, adds the per-station observation noise (from the supplied velocity
-covariance, or a floor when none is given), and solves with a Cholesky factor.
-It is not meant to scale to the full network at once; evaluation uses it on
-spatial folds of a few hundred stations where an exact GP is appropriate.
+Two independent latent tangent-component GPs share a chordal spherical RBF
+kernel. Correlated or anisotropic measurement noise couples their posterior.
+Predictions condition on the fitted rigid trend; they do not propagate Euler
+parameter uncertainty or define a globally parallel-transported vector GP.
 """
 
 from __future__ import annotations
@@ -17,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.linalg import solve_triangular
 
 from .baselines import great_circle_angles
 from .euler_fit import fit_euler_pole, predict_velocities
@@ -24,15 +19,34 @@ from .euler_fit import fit_euler_pole, predict_velocities
 
 def _spherical_rbf(angle, length_scale_rad, signal_var):
     # Euclidean RBF restricted to the unit sphere is positive semidefinite.
-    # Arc length is a good local approximation, but its square in the
-    # exponential can create an indefinite global covariance.
     chord = 2.0 * np.sin(0.5 * angle)
     return signal_var * np.exp(-0.5 * (chord / length_scale_rad) ** 2)
 
 
+def _noise_blocks(cov_en, n, floor):
+    if cov_en is None:
+        return np.broadcast_to(floor * np.eye(2), (n, 2, 2)).copy()
+    cov = np.asarray(cov_en, float)
+    if cov.shape != (n, 2, 2) or not np.isfinite(cov).all():
+        raise ValueError("station covariance must be finite with shape (n, 2, 2)")
+    if not np.allclose(cov, cov.swapaxes(-1, -2), atol=1e-12, rtol=1e-10):
+        raise ValueError("station covariance must be symmetric")
+    symmetric = (cov + cov.swapaxes(-1, -2)) * 0.5
+    values, vectors = np.linalg.eigh(symmetric)
+    scale = np.maximum(1., np.max(np.abs(values), axis=1, keepdims=True))
+    if np.any(values < -1e-10 * scale):
+        raise ValueError("station covariance must be positive semidefinite")
+    values = np.maximum(values, floor)
+    return (vectors * values[:, None, :]) @ vectors.swapaxes(-1, -2)
+
+
+def _solve_cholesky(l, rhs):
+    return solve_triangular(l.T, solve_triangular(l, rhs, lower=True), lower=False)
+
+
 @dataclass
 class GPResidual:
-    """Independent per-component GP over the rigid residual field."""
+    """Conditionally exact residual GP; blocks are interleaved by station."""
 
     omega: np.ndarray
     lat: np.ndarray
@@ -40,9 +54,11 @@ class GPResidual:
     residual_en: np.ndarray
     length_scale_rad: float
     signal_var: float
-    noise_var: float
-    _alpha: np.ndarray  # (nt, 2) precomputed K^-1 y per component
-    _l: np.ndarray  # Cholesky factor of K (shared, since noise is scalar here)
+    noise_var: float  # scalar mean retained for compatibility
+    _alpha: np.ndarray  # (nt, 2), station-major
+    _l: np.ndarray  # n x n isotropic or 2n x 2n correlated/anisotropic
+    _noise_cov: np.ndarray | None = None
+    _block: bool = False
 
     @classmethod
     def fit(
@@ -55,58 +71,96 @@ class GPResidual:
         signal_std_mm_yr: float = 2.0,
         noise_floor_mm_yr: float = 0.5,
     ) -> "GPResidual":
-        f = fit_euler_pole(lat, lon, vel_en, cov_en)
         lat = np.asarray(lat, float).reshape(-1)
         lon = np.asarray(lon, float).reshape(-1)
-        rigid = predict_velocities(f.omega, lat, lon)
-        resid = np.asarray(vel_en, float).reshape(-1, 2) - rigid
-
+        vel = np.asarray(vel_en, float).reshape(-1, 2)
+        n = lat.size
+        if lon.size != n or vel.shape != (n, 2) or not (
+            np.isfinite(lat).all() and np.isfinite(lon).all() and np.isfinite(vel).all()
+        ):
+            raise ValueError("station coordinates and velocities must have matching finite rows")
+        params = np.array([length_scale_deg, signal_std_mm_yr, noise_floor_mm_yr], float)
+        if not np.isfinite(params).all() or np.any(params <= 0):
+            raise ValueError("GP length scale, signal standard deviation and noise floor must be positive")
         ls = np.radians(length_scale_deg)
         sv = signal_std_mm_yr**2
-        if cov_en is not None:
-            # Average the two diagonal variances as a scalar noise per station.
-            cov = np.asarray(cov_en, float)
-            noise = 0.5 * (cov[:, 0, 0] + cov[:, 1, 1])
-            noise = np.maximum(noise, noise_floor_mm_yr**2)
-        else:
-            noise = np.full(lat.size, noise_floor_mm_yr**2)
+        floor = noise_floor_mm_yr**2
+        if not np.isfinite([ls, sv, floor]).all() or min(ls, sv, floor) <= 0:
+            raise ValueError("GP variance or length scale outside representable range")
 
+        noise = _noise_blocks(cov_en, n, floor)
+        # Use the same regularized noise in the conditional rigid fit.
+        f = fit_euler_pole(lat, lon, vel, noise if cov_en is not None else None)
+        rigid = predict_velocities(f.omega, lat, lon)
+        resid = vel - rigid
         d = great_circle_angles(lat, lon, lat, lon)
-        k = _spherical_rbf(d, ls, sv) + np.diag(noise)
-        l = np.linalg.cholesky(k + 1e-9 * np.eye(lat.size))
-        alpha = np.zeros((lat.size, 2))
-        for comp in range(2):
-            alpha[:, comp] = np.linalg.solve(l.T, np.linalg.solve(l, resid[:, comp]))
+        kernel = _spherical_rbf(d, ls, sv)
+        isotropic = bool(np.all(noise[:, 0, 1] == 0.)
+                         and np.all(noise[:, 0, 0] == noise[:, 1, 1]))
+        if isotropic:
+            k = kernel + np.diag(noise[:, 0, 0])
+            l = np.linalg.cholesky(k + 1e-9 * np.eye(n))
+            alpha = _solve_cholesky(l, resid)
+        else:
+            k = np.kron(kernel, np.eye(2))
+            for i in range(n):
+                k[2*i:2*i+2, 2*i:2*i+2] += noise[i]
+            l = np.linalg.cholesky(k + 1e-9 * np.eye(2*n))
+            alpha = _solve_cholesky(l, resid.reshape(-1)).reshape(n, 2)
 
+        mean_noise = noise.mean(axis=0)
         return cls(
-            omega=f.omega,
-            lat=lat,
-            lon=lon,
-            residual_en=resid,
-            length_scale_rad=ls,
-            signal_var=sv,
-            noise_var=float(np.mean(noise)),
-            _alpha=alpha,
-            _l=l,
+            omega=f.omega, lat=lat, lon=lon, residual_en=resid,
+            length_scale_rad=ls, signal_var=sv,
+            noise_var=float(np.trace(mean_noise) * 0.5),
+            _alpha=alpha, _l=l, _noise_cov=mean_noise, _block=not isotropic,
         )
 
-    def predict(self, lat_q, lon_q, return_std: bool = False):
-        """Predict residual-corrected velocity, optionally with a std.
+    def predict(self, lat_q, lon_q, return_std: bool = False, *,
+                return_cov: bool = False, include_observation_noise: bool = True):
+        """Predict velocities and optionally marginal standard deviations or 2x2 blocks.
 
-        Returns ``(n, 2)`` velocities, or ``(velocities, stds)`` when
-        ``return_std`` is set. The std is per component in mm/yr.
+        Returns (n,2) velocities, or (velocities, stds) with stds (n,2), or
+        (velocities, covariances) with blocks (n,2,2). The default uncertainty
+        includes the mean station measurement covariance, not query-specific
+        measurement errors. Set include_observation_noise=False for latent
+        residual uncertainty conditional on the fitted trend. No cross-query
+        covariance is returned.
         """
+        if return_std and return_cov:
+            raise ValueError("choose return_std or return_cov, not both")
         lat_q = np.asarray(lat_q, float).reshape(-1)
         lon_q = np.asarray(lon_q, float).reshape(-1)
+        if lat_q.size != lon_q.size or not (np.isfinite(lat_q).all() and np.isfinite(lon_q).all()):
+            raise ValueError("query coordinates must have matching finite rows")
         rigid = predict_velocities(self.omega, lat_q, lon_q)
-        d = great_circle_angles(lat_q, lon_q, self.lat, self.lon)  # (nq, nt)
+        d = great_circle_angles(lat_q, lon_q, self.lat, self.lon)
         k_star = _spherical_rbf(d, self.length_scale_rad, self.signal_var)
-        mean_resid = k_star @ self._alpha  # (nq, 2)
+        if self._block:
+            cross = np.kron(k_star, np.eye(2))
+            mean_resid = (cross @ self._alpha.reshape(-1)).reshape(-1, 2)
+        else:
+            mean_resid = k_star @ self._alpha
         out = rigid + mean_resid
-        if not return_std:
+        if not return_std and not return_cov:
             return out
-        v = np.linalg.solve(self._l, k_star.T)  # (nt, nq)
-        var = self.signal_var - np.sum(v * v, axis=0)
-        var = np.clip(var, 0.0, None) + self.noise_var
-        std = np.sqrt(var)[:, None].repeat(2, axis=1)
-        return out, std
+        m = lat_q.size
+        if self._block:
+            v = solve_triangular(self._l, cross.T, lower=True).reshape(2*self.lat.size, m, 2)
+            blocks = self.signal_var * np.eye(2) - np.einsum("nqi,nqj->qij", v, v)
+        else:
+            v = solve_triangular(self._l, k_star.T, lower=True)
+            var = self.signal_var - np.sum(v*v, axis=0)
+            blocks = var[:, None, None] * np.eye(2)
+        # Roundoff may introduce a tiny negative eigenvalue at interpolation
+        # points; project only roundoff-sized excursions back onto the PSD cone.
+        blocks = 0.5 * (blocks + blocks.swapaxes(-1, -2))
+        values, vectors = np.linalg.eigh(blocks)
+        if np.any(values < -1e-8 * max(1., self.signal_var)):
+            raise ArithmeticError("invalid posterior covariance")
+        blocks = (vectors * np.maximum(values, 0.)[:, None, :]) @ vectors.swapaxes(-1, -2)
+        if include_observation_noise:
+            blocks += self._noise_cov if self._noise_cov is not None else self.noise_var * np.eye(2)
+        if return_cov:
+            return out, blocks
+        return out, np.sqrt(np.maximum(np.diagonal(blocks, axis1=1, axis2=2), 0.))
