@@ -76,3 +76,40 @@ def test_rejects_misaligned_or_invalid_station_provenance():
     for threshold in (float("nan"), float("inf"), -1.):
         with np.testing.assert_raises(ValueError):
             investigate_residuals(*args, z_threshold=threshold)
+
+
+def test_provenance_median_is_shared_across_flagged_stations(monkeypatch):
+    world = make_rigid_plate(n_stations=256, pole_lat_deg=45, pole_lon_deg=20,
+                            rate_deg_per_myr=0.5, region_center=(20, 30),
+                            region_half_width_deg=10, noise_mm_yr=0.2, seed=81)
+    n = world.lat_deg.size
+    ids = [f"ST{i}" for i in range(n)]
+    dur = np.where(np.arange(n) % 3 == 0, 3.0, 10.0)
+    cov = np.zeros((n, 2, 2))
+    sigma = np.where(np.arange(n) % 4 == 0, 3.0, 0.5)
+    cov[:, 0, 0] = cov[:, 1, 1] = sigma ** 2
+    actual_median = np.median
+    calls = []
+    def recorded_median(values, *args, **kwargs):
+        calls.append(np.asarray(values).size)
+        return actual_median(values, *args, **kwargs)
+
+    monkeypatch.setattr(np, "median", recorded_median)
+    args = (ids, world.lat_deg, world.lon_deg, world.vel_en_mm_yr, cov, dur)
+    out = investigate_residuals(*args, z_threshold=0.0)
+    assert len(out) >= 120
+    assert [o.robust_z for o in out] == sorted((o.robust_z for o in out), reverse=True)
+    for o in out:
+        i = int(o.station_id[2:])
+        notes = []
+        if dur[i] < 5.0:
+            notes.append("short record")
+        if sigma[i] > 2.0 * actual_median(sigma):
+            notes.append("high reported uncertainty")
+        assert o.note == ("; ".join(notes) if notes else
+                          "check for offsets, nearby events, monument issues")
+    print(f"Flagged {len(out)} stations; full-vector median reductions: {len(calls)}")
+    assert calls == [n, n, n]
+    calls.clear()
+    assert investigate_residuals(*args, z_threshold=1e10) == []
+    assert calls == [n, n]
