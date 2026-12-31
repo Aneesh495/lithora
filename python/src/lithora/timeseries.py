@@ -49,14 +49,15 @@ class TrendFit:
     rms_residual_mm: float
 
 
-def _design_matrix(t_years: np.ndarray, offset_epochs: list[float]) -> np.ndarray:
-    """Build the design matrix columns: [1, t, sin/cos annual, sin/cos
-    semiannual, step for each offset]."""
-    cols = [np.ones_like(t_years), t_years]
-    cols.append(np.sin(TWO_PI * t_years))
-    cols.append(np.cos(TWO_PI * t_years))
-    cols.append(np.sin(2 * TWO_PI * t_years))
-    cols.append(np.cos(2 * TWO_PI * t_years))
+def _design_matrix(t_years: np.ndarray, offset_epochs: list[float],
+                   reference: float, span: float) -> np.ndarray:
+    """Dimensionless trend and bounded periodic phase; step epochs stay absolute."""
+    phase = np.remainder(t_years, 1.0)
+    cols = [np.ones_like(t_years), (t_years - reference) / span]
+    cols.append(np.sin(TWO_PI * phase))
+    cols.append(np.cos(TWO_PI * phase))
+    cols.append(np.sin(2 * TWO_PI * phase))
+    cols.append(np.cos(2 * TWO_PI * phase))
     for ep in offset_epochs:
         cols.append((t_years >= ep).astype(float))
     return np.stack(cols, axis=1)
@@ -75,21 +76,34 @@ def fit_trend_seasonal_offsets(
     """
     t = np.asarray(t_years, float)
     y = np.asarray(pos_mm, float)
+    if t.ndim != 1 or y.shape != t.shape or not (np.isfinite(t).all() and np.isfinite(y).all()):
+        raise ValueError("epochs and positions must be matching finite vectors")
     if t.size < 10:
         raise ValueError("need at least 10 samples for a seasonal trend fit")
     order = np.argsort(t, kind="stable")
     t, y = t[order], y[order]
-    offsets = offset_epochs or []
-    a = _design_matrix(t, offsets)
-    coef, *_ = np.linalg.lstsq(a, y, rcond=None)
+    offsets = [] if offset_epochs is None else list(offset_epochs)
+    reference = float(t[0])
+    span = float(t[-1] - reference)
+    if not np.isfinite(span) or span <= 0.0 or not np.isfinite(offsets).all():
+        raise ValueError("trend requires a positive finite epoch span and finite offsets")
+    a = _design_matrix(t, offsets, reference, span)
+    if t.size <= a.shape[1]:
+        raise ValueError("seasonal trend is not identifiable with positive residual degrees of freedom")
+    u, singular, vt = np.linalg.svd(a, full_matrices=False)
+    cutoff = np.finfo(float).eps * max(a.shape) * singular[0]
+    if np.any(singular <= cutoff):
+        raise ValueError("seasonal trend design is rank deficient; parameters are not identifiable")
+    coef = vt.T @ ((u.T @ y) / singular)
     resid = y - a @ coef
-    dof = max(t.size - a.shape[1], 1)
+    dof = t.size - a.shape[1]
     sigma2 = float(resid @ resid / dof)
 
-    ata_inv = np.linalg.inv(a.T @ a)
-    # Velocity is the second coefficient; its white-noise variance.
-    var_white = sigma2 * ata_inv[1, 1]
-    sigma_white = float(np.sqrt(max(var_white, 0.0)))
+    # A = U S V^T. The row of V S^-1 corresponding to the scaled
+    # trend gives its covariance directly, without squaring the condition
+    # number through A^T A. Convert from position/span to mm/year.
+    sigma_white = float(np.sqrt(sigma2) * np.linalg.norm(vt[:, 1] / singular) / span)
+    velocity = float(coef[1] / span)
 
     # Lag-1 autocorrelation of residuals -> inflation factor
     # sqrt((1+r)/(1-r)) from the AR(1) effective-sample-size correction.
@@ -100,8 +114,8 @@ def fit_trend_seasonal_offsets(
 
     annual_amp = float(np.hypot(coef[2], coef[3]))
     return TrendFit(
-        velocity_mm_yr=float(coef[1]),
-        intercept_mm=float(coef[0]),
+        velocity_mm_yr=velocity,
+        intercept_mm=float(coef[0] - velocity * reference),
         velocity_sigma_white_mm_yr=sigma_white,
         velocity_sigma_inflated_mm_yr=float(sigma_inflated),
         lag1_autocorr=r,
