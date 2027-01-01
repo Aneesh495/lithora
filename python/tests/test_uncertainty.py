@@ -3,7 +3,7 @@
 import numpy as np
 from decimal import Decimal, localcontext
 
-from lithora.uncertainty import budget, distance_term, ensemble_spread
+from lithora.uncertainty import additive_std_bounds, budget, distance_term, ensemble_spread
 
 
 def test_ensemble_spread_zero_for_identical_members():
@@ -100,3 +100,19 @@ def test_ensemble_spread_matches_centered_oracle_at_both_exponent_extremes():
     expected = [_decimal_spread(case) for case in cases]
     print("ensemble spread observed:", actual, "decimal:", expected)
     np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0)
+
+def test_unknown_correlation_is_not_a_conservative_joint_std():
+    # Three perfectly correlated zero-mean errors attain the norm sum.
+    sample = np.array([-1.0, 1.0])
+    components = np.array([2.0, 3.0, 5.0])
+    actual = np.std(sum(scale * sample for scale in components))
+    assert actual == 10.0 > max(components)
+    assert additive_std_bounds(components) == (0.0, 10.0)
+    assert additive_std_bounds(np.array([7.0, 2.0, 1.0])) == (4.0, 10.0)
+    b = budget(0.5, np.array([[1.0, 0.0], [2.0, 0.0]]), 0.0)
+    assert b.combination_method == "dominant-component-heuristic"
+    independent = budget(0.5, np.array([[1.0, 0.0], [2.0, 0.0]]), 0.0, assume_independent=True)
+    assert independent.combination_method == "independent-quadrature"
+    for invalid in ([], [-1.0], [np.inf], [np.finfo(float).max, np.finfo(float).max]):
+        with np.testing.assert_raises(ValueError):
+            additive_std_bounds(np.array(invalid))
