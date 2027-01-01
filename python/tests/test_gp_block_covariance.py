@@ -26,7 +26,6 @@ def _oracle(gp, lat, lon, vel, noise, qlat, qlon, include_noise=True):
             for component in range(2):
                 covariance[2*i+component, 2*j+component] = kernel(train[i], train[j])
         covariance[2*i:2*i+2, 2*i:2*i+2] += noise[i]
-    covariance += np.eye(2*n)*1e-9
     for q in range(m):
         for i in range(n):
             for component in range(2):
@@ -133,6 +132,7 @@ def test_gp_conditional_posterior_and_likelihood_are_equivariant_under_units(cor
                             None if noise is None else noise * scale**2,
                             length_scale_deg=12., signal_std_mm_yr=2. * scale,
                             noise_floor_mm_yr=.1 * scale)
+    np.testing.assert_allclose(scaled.omega / scale, base.omega, rtol=2e-8, atol=2e-8)
     for observed in [False, True]:
         mean, blocks = base.predict(qlat, qlon, return_cov=True,
                                     include_observation_noise=observed)

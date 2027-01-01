@@ -77,12 +77,21 @@ def _safe_inverse_2x2(cov: np.ndarray) -> np.ndarray:
     weight. Rather than crash or silently fabricate a tight weight, we fall
     back to an identity weight, which treats that station's two components as
     equally and unit weighted. Callers that need calibrated uncertainty must
-    supply a proper positive-definite covariance.
+    supply a proper positive-definite covariance. The singularity threshold
+    is relative to the block rather than its physical unit scale.
     """
-    det = cov[0, 0] * cov[1, 1] - cov[0, 1] * cov[1, 0]
+    scale = float(np.max(np.abs(cov)))
+    if not np.isfinite(scale) or scale == 0.:
+        return np.eye(2)
+    normalized = cov / scale
+    det = normalized[0, 0] * normalized[1, 1] - normalized[0, 1] * normalized[1, 0]
     if not np.isfinite(det) or abs(det) < 1e-12:
         return np.eye(2)
-    return np.linalg.inv(cov)
+    with np.errstate(over="ignore"):
+        inverse = np.linalg.inv(normalized) / scale
+    if not np.isfinite(inverse).all():
+        raise ValueError("velocity covariance inverse outside representable range")
+    return inverse
 
 
 def _cross_operator(r: np.ndarray) -> np.ndarray:
