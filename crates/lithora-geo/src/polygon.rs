@@ -194,6 +194,56 @@ pub fn great_circle_distance_m(a: LatLon, b: LatLon, radius_m: f64) -> f64 {
 mod tests {
     use super::*;
 
+    // Analytic right spherical triangle with legs theta in an arbitrary
+    // rotated orthonormal frame. Its exact solid angle is twice the atan2
+    // of sin(theta)^2 and (1 + cos(theta))^2.
+    fn tiny_right_triangle(lat: f64, lon: f64, theta: f64) -> (Vec3, Vec3, Vec3, f64) {
+        let a = Vec3::new(lat.cos()*lon.cos(), lat.cos()*lon.sin(), lat.sin());
+        let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
+        let north = a.cross(east);
+        let b = a.scale(theta.cos()).add(east.scale(theta.sin()));
+        let c = a.scale(theta.cos()).add(north.scale(theta.sin()));
+        let expected = 2.0*(theta.sin().powi(2)).atan2((1.0+theta.cos()).powi(2));
+        (a,b,c,expected)
+    }
+    #[test]
+    fn tiny_rotated_triangles_keep_signed_area_and_cyclic_order() {
+        let mut bad = Vec::new();
+        for (lat,lon) in [(0.7,0.9),(1.2,2.3),(-0.4,-0.9)] {
+            for theta in [1e-7,1e-8,1e-9,1e-10,1e-11] {
+                let (a,b,c,expected)=tiny_right_triangle(lat,lon,theta);
+                for (vertices, sign) in [(vec![a,b,c],1.0),(vec![b,c,a],1.0),(vec![a,c,b],-1.0)] {
+                    let ring=SphericalRing {verts:vertices};
+                    let got=ring.signed_area_steradians();
+                    if (got/(sign*expected)-1.0).abs()>1e-4 || !got.is_finite() {
+                        bad.push((lat,lon,theta,sign,got,expected));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(),"signed area controls failed: {bad:?}");
+    }
+    #[test]
+    fn public_submetre_ring_contains_interior_but_not_exterior_or_antipode() {
+        let mut bad = Vec::new();
+        for (lat,lon) in [(0.7,0.9),(1.2,2.3),(-0.4,-0.9)] {
+            for theta in [1e-7,1e-8,1e-9,1e-10,1e-11] {
+                let (a,b,c,expected)=tiny_right_triangle(lat,lon,theta);
+                let center=a.add(b).add(c).normalized().unwrap();
+                let exterior=a.scale(3.0).sub(b).sub(c).normalized().unwrap();
+                let ring=SphericalRing::from_latlon(&[LatLon::from_vec(a),LatLon::from_vec(b),LatLon::from_vec(c)]).unwrap();
+                let inside=ring.contains(LatLon::from_vec(center));
+                let outside=ring.contains(LatLon::from_vec(exterior));
+                let antipode=ring.contains(LatLon::from_vec(center.scale(-1.0)));
+                let ratio=ring.signed_area_steradians()/expected;
+                if !inside || outside || antipode || (ratio-1.0).abs()>1e-4 || !ratio.is_finite() {
+                    bad.push((lat,lon,theta,inside,outside,antipode,ratio));
+                }
+            }
+        }
+        assert!(bad.is_empty(),"public containment controls failed: {bad:?}");
+    }
+
     fn square_around_equator() -> SphericalRing {
         // A box spanning lon [-10,10], lat [-10,10].
         SphericalRing::from_latlon(&[
