@@ -115,3 +115,44 @@ def test_global_gp_covariance_is_valid_for_wide_angular_length_scale():
     np.testing.assert_allclose(gp._l @ gp._l.T, kernel + (1e-6 + 1e-9)*np.eye(4), atol=1e-12)
     pred,std=gp.predict(lat,lon,return_std=True)
     assert np.isfinite(pred).all() and np.isfinite(std).all() and np.all(std > 0)
+
+
+def _direct_spherical_points(lat_deg, lon_deg, xy):
+    """Independent direct-geodesic oracle from tangent distance and azimuth."""
+    phi, lam = np.radians([lat_deg, lon_deg])
+    distance = np.hypot(xy[:, 0], xy[:, 1])
+    bearing = np.arctan2(xy[:, 0], xy[:, 1])
+    sinphi = np.sin(phi)*np.cos(distance) + np.cos(phi)*np.sin(distance)*np.cos(bearing)
+    lat = np.arcsin(np.clip(sinphi, -1., 1.))
+    lon = lam + np.arctan2(np.sin(bearing)*np.sin(distance)*np.cos(phi),
+                          np.cos(distance)-np.sin(phi)*np.sin(lat))
+    return np.degrees(lat), (np.degrees(lon)+180.) % 360.-180.
+
+
+def test_local_regression_exact_tangent_plane_across_dateline_and_pole():
+    xy = np.radians(np.array([[-.4,-.2], [.3,-.1], [.15,.45], [-.1,.2], [.55,.35]]))
+    expected = np.array([3.25, -1.4])
+    gradients = np.array([[110., -220.], [320., 70.]])
+    residual = expected + xy @ gradients
+    for qlat, qlon in [(12., 179.9), (89.8, 40.), (-89.8, -170.)]:
+        lat, lon = _direct_spherical_points(qlat, qlon, xy)
+        model = LocalRegression(np.zeros(3), lat, lon, residual, np.radians(1.))
+        got = model.predict([qlat], [qlon])[0]
+        np.testing.assert_allclose(got, expected, atol=2e-9, rtol=0.,
+                                   err_msg=f"tangent polynomial at {qlat},{qlon}")
+        wrapped = LocalRegression(np.zeros(3), lat, lon+360., residual, np.radians(1.))
+        np.testing.assert_allclose(wrapped.predict([qlat], [qlon])[0], expected,
+                                   atol=2e-9, rtol=0.)
+
+
+def test_local_regression_rank_deficient_neighborhood_uses_weighted_mean():
+    xy = np.radians(np.array([[.1, 0.], [.3, 0.]]))
+    lat, lon = _direct_spherical_points(0., 179.9, xy)
+    residual = np.array([[1., 4.], [3., 12.]])
+    bandwidth = np.radians(.5)
+    weights = np.exp(-.5 * (xy[:,0]/bandwidth)**2)
+    model = LocalRegression(np.zeros(3), lat, lon, residual, bandwidth)
+    np.testing.assert_allclose(model.predict([0.], [179.9])[0],
+                               np.average(residual, axis=0, weights=weights),
+                               atol=1e-10, rtol=0.)
+    np.testing.assert_array_equal(model.predict([45.], [0.]), np.zeros((1,2)))
