@@ -120,3 +120,40 @@ def test_noise_eigenvalue_floor_and_invalid_blocks():
         invalid[0] = bad
         with pytest.raises(ValueError):
             GPResidual.fit(lat, lon, vel, invalid)
+
+
+@pytest.mark.parametrize("correlated", [False, True])
+@pytest.mark.parametrize("scale", [1e-6, 1e6])
+def test_gp_conditional_posterior_and_likelihood_are_equivariant_under_units(correlated, scale):
+    lat, lon, vel, cov, qlat, qlon = _fixture()
+    noise = cov if correlated else None
+    base = GPResidual.fit(lat, lon, vel, noise, length_scale_deg=12.,
+                          signal_std_mm_yr=2., noise_floor_mm_yr=.1)
+    scaled = GPResidual.fit(lat, lon, vel * scale,
+                            None if noise is None else noise * scale**2,
+                            length_scale_deg=12., signal_std_mm_yr=2. * scale,
+                            noise_floor_mm_yr=.1 * scale)
+    for observed in [False, True]:
+        mean, blocks = base.predict(qlat, qlon, return_cov=True,
+                                    include_observation_noise=observed)
+        scaled_mean, scaled_blocks = scaled.predict(qlat, qlon, return_cov=True,
+                                                    include_observation_noise=observed)
+        np.testing.assert_allclose(scaled_mean / scale, mean, rtol=2e-8, atol=2e-8)
+        np.testing.assert_allclose(scaled_blocks / scale**2, blocks, rtol=2e-8, atol=2e-8)
+    # Rescaling a 2n-dimensional density shifts the conditional log
+    # likelihood by the Jacobian term, not by an added absolute variance.
+    assert scaled.log_marginal_likelihood() + 2 * len(lat) * np.log(scale) == pytest.approx(
+        base.log_marginal_likelihood(), abs=2e-7)
+
+
+@pytest.mark.parametrize("bad", [
+    [[1., 2.], [2., 1.]],
+    [[1., .2], [.3, 1.]],
+])
+def test_tiny_station_covariance_rejects_material_relative_defects(bad):
+    lat, lon, vel, cov, _, _ = _fixture()
+    noise = cov * 1e-14
+    noise[0] = np.asarray(bad) * 1e-14
+    with pytest.raises(ValueError, match="positive semidefinite|symmetric"):
+        GPResidual.fit(lat, lon, vel * 1e-7, noise,
+                       signal_std_mm_yr=2e-7, noise_floor_mm_yr=.1e-7)
