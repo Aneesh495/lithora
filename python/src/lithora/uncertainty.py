@@ -22,6 +22,7 @@ separation the report requires.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 import math
 
 import numpy as np
@@ -122,14 +123,24 @@ def distance_term(dist_to_train_rad: float, scale_rad: float, floor: float, grow
     It starts at ``floor`` mm/yr at zero distance and increases by ``growth``
     mm/yr per ``scale_rad`` of great-circle distance. This is a transparent,
     monotone model of extrapolation uncertainty, not a learned calibration; it
-    is labelled as such and used only as a lower bound on epistemic error far
-    from data.
+    is labelled as such; it is not a measured or guaranteed lower bound
+    on epistemic error.
     """
     values = np.asarray([dist_to_train_rad, scale_rad, floor, growth], dtype=float)
     if not np.all(np.isfinite(values)) or np.any(values < 0) or scale_rad <= 0:
         raise ValueError("distance, floor and growth must be finite and nonnegative; scale must be positive")
-    result = float(floor + growth * (dist_to_train_rad / scale_rad))
-    if not np.isfinite(result):
+    distance, scale, intercept, slope = map(float, values)
+    if distance == 0.0 or slope == 0.0:
+        return intercept
+    # Exactly evaluate the four represented binary64 inputs as rationals;
+    # neither distance/scale nor slope*distance is necessarily representable
+    # on its own. Round once, after the positive sum, to binary64.
+    d, s, f, g = map(Fraction.from_float, (distance, scale, intercept, slope))
+    try:
+        result = float(f + g * d / s)
+    except OverflowError as error:
+        raise ValueError("distance uncertainty is not finite") from error
+    if not math.isfinite(result):
         raise ValueError("distance uncertainty is not finite")
     return result
 

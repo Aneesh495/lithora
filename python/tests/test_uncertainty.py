@@ -116,3 +116,39 @@ def test_unknown_correlation_is_not_a_conservative_joint_std():
     for invalid in ([], [-1.0], [np.inf], [np.finfo(float).max, np.finfo(float).max]):
         with np.testing.assert_raises(ValueError):
             additive_std_bounds(np.array(invalid))
+
+def test_distance_term_matches_decimal_oracle_without_intermediate_range_loss():
+    tiny = float(np.nextafter(0., 1.))
+    huge = float(np.finfo(float).max)
+    cases = [
+        (1., tiny, 0.3, 0.),
+        (1., tiny, 0., tiny),
+        (3., tiny, 0.5, 2 * tiny),
+        (tiny, huge, 0., huge),
+        (tiny, 2., tiny, 1.),
+        (2., 1., 0., huge / 2.),
+        (float(np.pi), 0.05, 0.3, 1.),
+    ]
+    with localcontext() as ctx:
+        ctx.prec = 1600
+        expected = []
+        for distance, scale, floor, growth in cases:
+            d, s, f, g = map(Decimal.from_float, (distance, scale, floor, growth))
+            expected.append(float(f + g * d / s))
+    observed = []
+    for case in cases:
+        try:
+            observed.append(distance_term(*case))
+        except ValueError:
+            observed.append("rejected")
+    print("distance result:", observed, "decimal:", expected)
+    assert observed == expected
+    with np.testing.assert_raises(ValueError):
+        distance_term(float(np.pi), tiny, 0., 1.)
+    with np.testing.assert_raises(ValueError):
+        distance_term(1., 1., huge, huge)
+
+    # The actual assembled budget uses the same calculation.
+    b = budget(0., np.zeros((2, 2)), float(np.pi), distance_scale_deg=1e-300,
+               distance_growth=1e-300, distance_floor=0.)
+    assert np.isfinite(b.combined) and b.combined > 100.
