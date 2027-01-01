@@ -156,3 +156,13 @@ def test_local_regression_rank_deficient_neighborhood_uses_weighted_mean():
                                np.average(residual, axis=0, weights=weights),
                                atol=1e-10, rtol=0.)
     np.testing.assert_array_equal(model.predict([45.], [0.]), np.zeros((1,2)))
+
+
+def test_local_regression_excludes_antipode_and_rejects_invalid_bandwidth():
+    import pytest
+    model = LocalRegression(np.zeros(3), np.array([0.,0.]), np.array([1.,180.]),
+                            np.array([[2.,3.],[1e6,1e6]]), np.pi)
+    np.testing.assert_allclose(model.predict([0.], [0.]), [[2.,3.]], atol=1e-12)
+    model.bandwidth_rad = 0.
+    with pytest.raises(ValueError, match="bandwidth"):
+        model.predict([0.], [0.])
