@@ -83,3 +83,13 @@ The optional additive-bounds function is conditional on actual marginal
 standard deviations; Lithora's distance-to-network heuristic is not a
 measured marginal standard deviation and does not acquire calibration
 from the algebra. No spatial coverage result has changed.
+
+The distance component\'s affine formula is evaluated over the exact binary64
+input values as rational numbers and rounded once after the nonnegative sum.
+A standalone distance/scale or growth*distance intermediate can overflow or
+underflow even when the final affine value is representable. The exact scalar
+calculation keeps those cases finite and rejects genuinely unrepresentable
+results; a separate high-precision decimal oracle includes zero growth,
+subnormal values, extreme scale and an ordinary great-circle example. This
+preserves the model\'s mathematical formula, not its calibration. The work is
+bounded by the exponent span of four scalar binary64 inputs.
