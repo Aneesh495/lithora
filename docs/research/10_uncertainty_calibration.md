@@ -54,3 +54,32 @@ first look at that variance.
 ```
 python -m lithora.cli spatial-evaluate --frame IGS14 --region cal
 ```
+
+## Ensemble spread and unknown dependence
+
+For each horizontal component and n ensemble members, the reported
+population standard deviation uses denominator n, then the east and north
+deviations are averaged. A binary power-of-two scale keeps the largest
+member bounded; subtracting a member anchor before the mean avoids
+losing adjacent large values. The centered squared deviations are taken
+in that bounded scale. Each component's deviation is represented as
+mantissa and exponent, and the mean of the two components is formed at
+their common exponent before one final binary64 rounding. This avoids
+halving two minimum-subnormal deviations separately to zero. The
+calculation is O(n) time and working storage for two components, and
+a decimal oracle checks adjacent large, subnormal, mixed-scale and
+finite extreme cases. It is not a prediction-calibration claim.
+
+If E_i are genuinely additive centered random errors with marginal
+standard deviations s_i, the L2 norm triangle inequality gives
+std(sum E_i) <= sum s_i, and the reverse triangle inequality gives
+std(sum E_i) >= max(0, max s_i - sum of the other s_i).
+For equal perfectly positively correlated errors, the upper bound is
+attained. The maximum component alone is therefore not a conservative
+joint upper bound. The existing nonindependent budget deliberately keeps
+that maximum as a labeled dominant-component heuristic. Independent
+quadrature is available only under the explicit independence assumption.
+The optional additive-bounds function is conditional on actual marginal
+standard deviations; Lithora's distance-to-network heuristic is not a
+measured marginal standard deviation and does not acquire calibration
+from the algebra. No spatial coverage result has changed.

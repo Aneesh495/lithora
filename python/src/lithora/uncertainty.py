@@ -22,6 +22,7 @@ separation the report requires.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -38,9 +39,9 @@ class UncertaintyBudget:
         A distance-to-network term that grows with how far the query is from
         the training stations.
     combined:
-        A combined std. Components are combined in quadrature ONLY when the
-        caller passes ``assume_independent=True``; otherwise the combined value
-        is the maximum of the components, which does not assume independence.
+        Quadrature under the explicit independence assumption, or otherwise
+        the dominant-component heuristic (not a calibrated joint standard
+        deviation and not an upper bound under unknown correlation).
     independent_assumed:
         Whether quadrature combination was used.
     """
@@ -50,6 +51,34 @@ class UncertaintyBudget:
     epistemic_distance: float
     combined: float
     independent_assumed: bool
+
+    @property
+    def combination_method(self) -> str:
+        return "independent-quadrature" if self.independent_assumed else "dominant-component-heuristic"
+
+
+def additive_std_bounds(components: np.ndarray) -> tuple[float, float]:
+    """Conditional covariance-free bounds for an additive centered error.
+
+    If these are actual marginal standard deviations of additive random
+    errors, the norm triangle and reverse-triangle inequalities give
+    max(0, largest - sum(others)) <= std(sum(errors)) <= sum(components).
+    No independence is required. The budget's distance heuristic is not
+    a measured marginal deviation, so these bounds are not automatically
+    a calibrated budget interval. Return representable binary64 endpoints.
+    """
+    values = np.asarray(components, dtype=float)
+    if values.ndim != 1 or not len(values) or not np.isfinite(values).all() or np.any(values < 0):
+        raise ValueError("additive components must be finite nonnegative standard deviations")
+    index = int(np.argmax(values))
+    largest = float(values[index])
+    others = [float(value) for i, value in enumerate(values) if i != index]
+    try:
+        upper = math.fsum(map(float, values))
+        lower = max(0.0, math.fsum([largest, *(-value for value in others)]))
+    except OverflowError as error:
+        raise ValueError("additive standard deviation bounds are not finite") from error
+    return lower, upper
 
 
 def ensemble_spread(predictions: np.ndarray) -> float:
@@ -64,10 +93,27 @@ def ensemble_spread(predictions: np.ndarray) -> float:
         raise ValueError("predictions must be a finite (n_members, 2) array")
     if preds.shape[0] < 2:
         return 0.0
-    scale = np.max(np.abs(preds), axis=0)
-    safe_scale = np.where(scale == 0, 1.0, scale)
-    spread = np.std(preds / safe_scale, axis=0) * safe_scale
-    return float(np.sum(spread / 2.0))
+    # Exact binary scaling retains representable adjacent normal values;
+    # subtract an anchor before averaging to preserve their small residual.
+    peak, exponent = np.frexp(np.max(np.abs(preds), axis=0))
+    with np.errstate(under="ignore"):
+        unit = np.ldexp(preds, -exponent)
+        residual = unit - unit[0]
+        centered = residual - residual.mean(axis=0)
+        spread = np.sqrt(np.mean(centered * centered, axis=0))
+        # Population deviation cannot exceed the component's maximum absolute
+        # value. Enforce that mathematical bound before restoring its scale.
+        spread = np.minimum(spread, peak)
+        mantissa, relative_exponent = np.frexp(spread)
+        nonzero = mantissa != 0
+        if not np.any(nonzero):
+            return 0.0
+        actual_exponent = exponent[nonzero] + relative_exponent[nonzero]
+        common_exponent = int(np.max(actual_exponent))
+        # Average in a common scale before rounding back to binary64. Two
+        # minimum-subnormal deviations must not each be halved to zero.
+        mean_scaled = np.sum(np.ldexp(mantissa[nonzero], actual_exponent - common_exponent)) / 2.0
+        return float(np.ldexp(mean_scaled, common_exponent))
 
 
 def distance_term(dist_to_train_rad: float, scale_rad: float, floor: float, growth: float) -> float:
@@ -111,7 +157,7 @@ def budget(
             raise ValueError("combined uncertainty is not finite")
     else:
         # Without an independence assumption, do not sum variances; use the
-        # dominant component as a conservative combined estimate.
+        # dominant component as an explicit heuristic, not a joint upper bound.
         combined = float(np.max(comps))
     return UncertaintyBudget(
         aleatoric=float(aleatoric_mm_yr),

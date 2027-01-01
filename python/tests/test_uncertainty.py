@@ -1,8 +1,9 @@
 """Tests for the uncertainty budget."""
 
 import numpy as np
+from decimal import Decimal, localcontext
 
-from lithora.uncertainty import budget, distance_term, ensemble_spread
+from lithora.uncertainty import additive_std_bounds, budget, distance_term, ensemble_spread
 
 
 def test_ensemble_spread_zero_for_identical_members():
@@ -73,3 +74,45 @@ def test_large_finite_ensemble_has_finite_spread():
 def test_component_scaling_preserves_small_variations():
     predictions = np.array([[1e300, 1e-100], [1e300, -1e-100]])
     assert np.isclose(ensemble_spread(predictions) / 1e-100, 0.5)
+
+def _decimal_spread(predictions):
+    with localcontext() as ctx:
+        ctx.prec = 1100
+        components = []
+        for col in predictions.T:
+            values = [Decimal.from_float(float(x)) for x in col]
+            mean = sum(values) / len(values)
+            components.append((sum((x - mean) ** 2 for x in values) / len(values)).sqrt())
+        return float(sum(components) / 2)
+
+
+def test_ensemble_spread_matches_centered_oracle_at_both_exponent_extremes():
+    high = 1e308
+    adjacent = np.nextafter(high, np.inf)
+    tiny = np.nextafter(0.0, 1.0)
+    cases = [
+        np.array([[high, high], [adjacent, adjacent]]),
+        np.array([[0.0, 0.0], [2 * tiny, 2 * tiny]]),
+        np.array([[high, 0.0], [adjacent, 2 * tiny], [high, tiny]]),
+        np.array([[np.finfo(float).max, 0.0], [-np.finfo(float).max, 0.0]]),
+    ]
+    actual = [ensemble_spread(case) for case in cases]
+    expected = [_decimal_spread(case) for case in cases]
+    print("ensemble spread observed:", actual, "decimal:", expected)
+    np.testing.assert_allclose(actual, expected, rtol=1e-14, atol=0)
+
+def test_unknown_correlation_is_not_a_conservative_joint_std():
+    # Three perfectly correlated zero-mean errors attain the norm sum.
+    sample = np.array([-1.0, 1.0])
+    components = np.array([2.0, 3.0, 5.0])
+    actual = np.std(sum(scale * sample for scale in components))
+    assert actual == 10.0 > max(components)
+    assert additive_std_bounds(components) == (0.0, 10.0)
+    assert additive_std_bounds(np.array([7.0, 2.0, 1.0])) == (4.0, 10.0)
+    b = budget(0.5, np.array([[1.0, 0.0], [2.0, 0.0]]), 0.0)
+    assert b.combination_method == "dominant-component-heuristic"
+    independent = budget(0.5, np.array([[1.0, 0.0], [2.0, 0.0]]), 0.0, assume_independent=True)
+    assert independent.combination_method == "independent-quadrature"
+    for invalid in ([], [-1.0], [np.inf], [np.finfo(float).max, np.finfo(float).max]):
+        with np.testing.assert_raises(ValueError):
+            additive_std_bounds(np.array(invalid))
