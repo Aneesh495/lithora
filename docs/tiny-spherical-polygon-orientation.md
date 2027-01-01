@@ -1,0 +1,7 @@
+# Stable orientation and winding for small spherical polygons
+
+The signed solid angle of three unit directions is 2 atan2(det(a,b,c), 1+a·b+b·c+c·a). For points separated by a small angle theta, the determinant is O(theta²), yet directly evaluating (a×b)·c subtracts O(theta) terms and can even reverse the sign. Form local differences instead: a·((b−a)×(c−a)) is algebraically identical, but its products are O(theta²).
+
+For containment, first project each vertex into the tangent plane at the query p, u=a−p(a·p), v=b−p(b·p). The oriented edge angle is atan2(p·(u×v),u·v). This avoids computing the denominator by subtracting nearly equal unit-scale products. Sum edge angles and use the signed ring area to distinguish the intended side from the antipodal winding. Exact vertex/boundary and antipodal-vertex ambiguities are not certified by this method.
+
+For a right isosceles spherical triangle with legs theta, the independent area oracle is 2 atan2(sin²(theta),(1+cos(theta))²). Tests rotate this triangle to three geographic orientations, test cyclic and reversed order, and exercise the public latitude/longitude ring constructor with interior, exterior and antipodal queries at theta=1e−7…1e−11 radians. The old native code reversed orientation in 14 controls and failed eight public containment cases. The new formula retains the native fan and winding architecture; it is not a general guarantee for self-intersecting rings or arbitrary antipodal fan diagonals.
