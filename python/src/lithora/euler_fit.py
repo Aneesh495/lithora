@@ -27,6 +27,7 @@ of L14.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -195,7 +196,12 @@ def fit_euler_pole(
     omega = vt[retained].T @ ((u[:, retained].T @ dw) / singular[retained])
     residual = dw - aw @ omega
     dof = max(2 * n - 3, 1)
-    residual_rms = float(np.linalg.norm(residual) / np.sqrt(dof))
+    # Scale before squaring, and divide by sqrt(dof) before restoring
+    # magnitude. A representable RMS must not underflow/overflow merely
+    # because the unscaled sum of squares does.
+    residual_scale = float(np.max(np.abs(residual)))
+    residual_rms = (float(np.linalg.norm(residual / residual_scale) / np.sqrt(dof))
+                    * residual_scale if residual_scale > 0 else 0.0)
     weighted_rms = float(residual_rms * root_common)
     if rank_deficient:
         omega_cov = np.full((3, 3), np.nan)
@@ -205,14 +211,18 @@ def fit_euler_pole(
         covariance_root = vt.T * (residual_rms / singular)
         omega_cov = covariance_root @ covariance_root.T
 
-    axis_norm = float(np.linalg.norm(omega))
+    axis_norm = math.hypot(*map(float, omega))
+    if not math.isfinite(axis_norm):
+        raise ValueError("Euler axis norm outside representable range")
     if axis_norm > 0:
         axis = omega / axis_norm
         pole_lat = float(np.degrees(np.arcsin(np.clip(axis[2], -1, 1))))
         pole_lon = float(np.degrees(np.arctan2(axis[1], axis[0])))
     else:
         pole_lat = pole_lon = 0.0
-    rate_deg = float(np.degrees(axis_norm))
+    rate_deg = math.degrees(axis_norm)
+    if not math.isfinite(rate_deg):
+        raise ValueError("Euler rotation rate outside representable range")
 
     return EulerFit(
         omega=omega,
