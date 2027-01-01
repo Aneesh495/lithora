@@ -80,12 +80,20 @@ def _safe_inverse_2x2(cov: np.ndarray) -> np.ndarray:
     supply a proper positive-definite covariance. The singularity threshold
     is relative to the block rather than its physical unit scale.
     """
+    if cov.shape != (2, 2) or not np.isfinite(cov).all():
+        raise ValueError("velocity covariance must be a finite symmetric 2x2 block")
     scale = float(np.max(np.abs(cov)))
-    if not np.isfinite(scale) or scale == 0.:
+    if scale == 0.:
         return np.eye(2)
     normalized = cov / scale
-    det = normalized[0, 0] * normalized[1, 1] - normalized[0, 1] * normalized[1, 0]
-    if not np.isfinite(det) or abs(det) < 1e-12:
+    if not np.allclose(normalized, normalized.T, rtol=0., atol=1e-12):
+        raise ValueError("velocity covariance must be symmetric")
+    normalized = (normalized + normalized.T) * 0.5
+    eigen = np.linalg.eigvalsh(normalized)
+    if eigen[0] < -1e-12 or eigen[-1] < 0.:
+        raise ValueError("velocity covariance must be positive semidefinite")
+    det = float(np.prod(eigen))
+    if det < 1e-12 or eigen[0] <= 0.:
         return np.eye(2)
     with np.errstate(over="ignore"):
         inverse = np.linalg.inv(normalized) / scale
@@ -132,6 +140,10 @@ def fit_euler_pole(
     n = lat.size
     if n < 2:
         raise ValueError("need at least 2 stations to constrain an Euler pole")
+    if lon.shape != lat.shape or vel.shape != (n, 2) or not (np.isfinite(lat).all() and np.isfinite(lon).all() and np.isfinite(vel).all()):
+        raise ValueError("matching finite station and velocity axes required")
+    if cov_en_mm_yr is not None and np.asarray(cov_en_mm_yr).shape != (n, 2, 2):
+        raise ValueError("velocity covariance must have one 2x2 block per station")
 
     r = latlon_to_unit(lat, lon)  # (n, 3)
     east, north, _ = local_enu_basis(lat, lon)
@@ -160,43 +172,38 @@ def fit_euler_pole(
     a = np.array(rows)  # (2n, 3)
     d = np.array(data)  # (2n,)
 
-    # Block-diagonal weight application: build W-weighted normal equations.
-    ata = np.zeros((3, 3))
-    atd = np.zeros(3)
-    for i in range(n):
-        ai = a[2 * i : 2 * i + 2, :]  # (2,3)
-        di = d[2 * i : 2 * i + 2]  # (2,)
-        wi = weights[i]  # (2,2)
-        ata += ai.T @ wi @ ai
-        atd += ai.T @ wi @ di
-
-    # Conditioning and solve.
-    eigvals = np.linalg.eigvalsh(ata)
-    eigvals = np.clip(eigvals, 0.0, None)
-    cond = float(eigvals.max() / eigvals.min()) if eigvals.min() > 0 else np.inf
+    # Whiten station blocks without forming A^T W A (which squares the
+    # design condition number and can overflow at extreme common scales).
+    # Split weight square roots before the division, avoiding underflow of
+    # a raw weight ratio when the square-root ratio is representable.
+    scales = [float(np.max(np.abs(w))) for w in weights]
+    common = max(scales)
+    root_common = np.sqrt(common)
+    aw = np.empty_like(a)
+    dw = np.empty_like(d)
+    for i, (w, scale_i) in enumerate(zip(weights, scales)):
+        root = np.linalg.cholesky(w / scale_i).T * (np.sqrt(scale_i) / root_common)
+        aw[2*i:2*i+2] = root @ a[2*i:2*i+2]
+        dw[2*i:2*i+2] = root @ d[2*i:2*i+2]
+    u, singular, vt = np.linalg.svd(aw, full_matrices=False)
+    ratio = singular[-1] / singular[0] if singular[0] > 0 else 0.0
+    # Preserve the historical diagnostic: condition of the normal matrix.
+    cond = float(1.0 / (ratio * ratio)) if ratio > np.sqrt(np.finfo(float).tiny) else np.inf
     rank_deficient = not np.isfinite(cond) or cond > 1e14
-
+    cutoff = np.finfo(float).eps * max(aw.shape) * singular[0]
+    retained = singular > cutoff
+    omega = vt[retained].T @ ((u[:, retained].T @ dw) / singular[retained])
+    residual = dw - aw @ omega
+    dof = max(2 * n - 3, 1)
+    residual_rms = float(np.linalg.norm(residual) / np.sqrt(dof))
+    weighted_rms = float(residual_rms * root_common)
     if rank_deficient:
-        omega = np.linalg.lstsq(ata, atd, rcond=None)[0]
         omega_cov = np.full((3, 3), np.nan)
     else:
-        ata_inv = np.linalg.inv(ata)
-        omega = ata_inv @ atd
-        omega_cov = ata_inv  # covariance under unit-variance weighted residuals
-
-    # Residuals and weighted RMS.
-    resid = d - a @ omega
-    wsum = 0.0
-    dof = max(2 * n - 3, 1)
-    for i in range(n):
-        ri = resid[2 * i : 2 * i + 2]
-        wsum += ri @ weights[i] @ ri
-    weighted_rms = float(np.sqrt(wsum / dof))
-
-    # Rescale covariance by the reduced chi-square so it reflects observed
-    # scatter when weights are only relative.
-    if not rank_deficient:
-        omega_cov = omega_cov * (wsum / dof)
+        # Residual scatter rescales the formal inverse normal covariance;
+        # the common weight scale cancels analytically.
+        covariance_root = vt.T * (residual_rms / singular)
+        omega_cov = covariance_root @ covariance_root.T
 
     axis_norm = float(np.linalg.norm(omega))
     if axis_norm > 0:

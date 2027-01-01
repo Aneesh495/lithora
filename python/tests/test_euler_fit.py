@@ -89,3 +89,34 @@ def test_predicted_velocities_match_fit():
     pred = predict_velocities(fit.omega, world.lat_deg, world.lon_deg)
     # With zero noise the fit should reproduce the velocities closely.
     assert np.allclose(pred, world.vel_en_mm_yr, atol=0.05)
+
+
+def test_euler_fit_is_invariant_to_common_covariance_units():
+    world = make_rigid_plate(n_stations=12, pole_lat_deg=40., pole_lon_deg=15.,
+                             rate_deg_per_myr=0.7, region_center=(20., 30.),
+                             region_half_width_deg=12., noise_mm_yr=0.2, seed=73)
+    # Anisotropic correlated covariance; the common scale changes absolute
+    # weights but not the minimizer or the scatter-rescaled formal covariance.
+    cov = np.broadcast_to(np.array([[1., .25], [.25, .7]]), (12, 2, 2)).copy()
+    reference = fit_euler_pole(world.lat_deg, world.lon_deg, world.vel_en_mm_yr, cov)
+    for factor in (1e-307, 1e307):
+        fit = fit_euler_pole(world.lat_deg, world.lon_deg, world.vel_en_mm_yr, cov * factor)
+        print(f"Euler common covariance scale {factor:g}: omega={fit.omega}, cond={fit.condition_number:g}")
+        assert not fit.rank_deficient
+        np.testing.assert_allclose(fit.omega, reference.omega, rtol=1e-10, atol=1e-13)
+        np.testing.assert_allclose(fit.omega_cov, reference.omega_cov, rtol=1e-9, atol=1e-15)
+        np.testing.assert_allclose(fit.weighted_rms_mm_yr * np.sqrt(factor),
+                                   reference.weighted_rms_mm_yr, rtol=1e-9)
+
+
+def test_euler_fit_rejects_indefinite_and_asymmetric_covariance():
+    import pytest
+    lat = np.array([0., 35., 60.]); lon = np.array([0., 30., 110.])
+    velocity = predict_velocities(np.array([.01, -.02, .003]), lat, lon)
+    for block in (np.array([[1., 2.], [2., 1.]]), np.array([[-1., 0.], [0., -2.]]),
+                  np.array([[1., .5], [.1, 1.]]), np.array([[np.nan, 0.], [0., 1.]])):
+        with pytest.raises(ValueError, match="covariance"):
+            fit_euler_pole(lat, lon, velocity, np.broadcast_to(block, (3, 2, 2)))
+    zero = fit_euler_pole(lat, lon, velocity, np.zeros((3,2,2)))
+    direct = fit_euler_pole(lat, lon, velocity)
+    np.testing.assert_allclose(zero.omega, direct.omega)
