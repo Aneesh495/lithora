@@ -8,10 +8,9 @@
 //! point), which is robust to antimeridian wrap because it works in 3D on
 //! unit vectors and never reasons about raw longitude jumps.
 //!
-//! Area uses the spherical excess via L'Huilier's theorem summed over a fan
-//! of triangles from the first vertex. Orientation (clockwise vs
-//! counter-clockwise as seen from outside) follows the sign of the signed
-//! area, which also tells us which side is "inside" for winding.
+//! Area sums signed spherical triangle solid angles over a fan. Small
+//! triangles form their determinant from local edge differences, preserving
+//! orientation when the global Cartesian coordinates are nearly equal.
 
 use crate::coord::LatLon;
 use crate::units::EARTH_RADIUS_M;
@@ -74,16 +73,11 @@ impl SphericalRing {
 
     /// Whether a point lies inside the ring, by spherical winding number.
     ///
-    /// We sum the signed solid angle the ring subtends at the test point,
-    /// triangle by triangle, using the spherical excess of `(p, v_i,
-    /// v_{i+1})`. For a point enclosed by the ring the signed total is
-    /// `+/- 2*pi`; for a point outside (including the antipode of an
-    /// enclosed point) it is near `0`. We split at `pi`, which the two
-    /// possible totals straddle cleanly.
-    ///
-    /// Working with spherical triangle areas instead of a tangent-plane
-    /// projection avoids the degeneracy where vertices near the antipode of
-    /// `p` project to tiny vectors whose directions wind spuriously.
+    /// Sum the oriented angles of edge directions in the tangent plane at
+    /// the query point. Use the ring orientation to distinguish an enclosed
+    /// point from its antipode, whose winding has the opposite sign. Exact
+    /// boundary and antipodal-vertex degeneracies do not define a unique
+    /// projected direction; this method does not certify boundary inclusion.
     pub fn contains(&self, point: LatLon) -> bool {
         let p = point.to_unit_vec();
         let n = self.verts.len();
@@ -143,45 +137,25 @@ impl SphericalPolygon {
     }
 }
 
-/// Signed angle that the great-circle edge from `a` to `b` subtends at the
-/// viewpoint `p`, measured on the sphere. Summed over a closed ring this
-/// gives the signed solid angle the ring encloses as seen from `p`: `2*pi`
-/// when `p` is inside, `0` when outside.
-///
-/// The numerator `(a x b) . p` is the oriented "sweep" of the edge about `p`;
-/// the denominator `a.b - (a.p)(b.p)` is the cosine of the dihedral. Using
-/// `atan2` of these two keeps the sign and stays well conditioned even when
-/// `a` or `b` is near the antipode of `p`, where a tangent-plane projection
-/// would collapse.
+/// Signed angle between the projected endpoint directions at p.
+/// Form the tangent vectors first, so the dot and cross products act
+/// on local-scale values rather than subtracting nearly equal O(1) terms.
 fn edge_dihedral_at(p: Vec3, a: Vec3, b: Vec3) -> f64 {
-    let num = a.cross(b).dot(p);
-    let den = a.dot(b) - a.dot(p) * b.dot(p);
-    num.atan2(den)
+    let u = a.sub(p.scale(a.dot(p)));
+    let v = b.sub(p.scale(b.dot(p)));
+    u.cross(v).dot(p).atan2(u.dot(v))
 }
 
-/// Signed area of a spherical triangle in steradians, positive when the
-/// vertices wind counter-clockwise as seen from outside. Uses the spherical
-/// excess from the three interior angles with a sign from the triple product.
+/// Signed solid angle of three unit vectors, using the stable atan2 form.
+/// The determinant a.(b x c) equals a.((b-a) x (c-a)). The latter avoids
+/// cancellation of O(theta) terms when the true area is O(theta^2).
 fn signed_triangle_area(a: Vec3, b: Vec3, c: Vec3) -> f64 {
-    // Interior angles via the spherical law for the angle at each vertex.
-    let excess = spherical_excess(a, b, c);
-    let sign = a.cross(b).dot(c).signum();
-    sign * excess
-}
-
-/// Spherical excess (unsigned) of the triangle with the given unit-vector
-/// vertices, computed with a numerically stable half-angle (L'Huilier) form.
-fn spherical_excess(a: Vec3, b: Vec3, c: Vec3) -> f64 {
-    let side_a = b.angle_to(c);
-    let side_b = c.angle_to(a);
-    let side_c = a.angle_to(b);
-    let s = 0.5 * (side_a + side_b + side_c);
-    let t = (0.5 * s).tan()
-        * (0.5 * (s - side_a)).tan()
-        * (0.5 * (s - side_b)).tan()
-        * (0.5 * (s - side_c)).tan();
-    let t = t.max(0.0);
-    4.0 * t.sqrt().atan()
+    let determinant = b.sub(a).cross(c.sub(a)).dot(a);
+    if determinant == 0.0 {
+        return 0.0;
+    }
+    let denominator = 1.0 + a.dot(b) + b.dot(c) + c.dot(a);
+    2.0 * determinant.atan2(denominator)
 }
 
 /// Great-circle distance between two points on a sphere of the given radius
