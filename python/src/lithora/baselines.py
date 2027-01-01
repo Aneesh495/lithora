@@ -91,8 +91,8 @@ class NearestNeighbor:
 class LocalRegression:
     """Distance-weighted local linear regression of the residual field.
 
-    At each query point we fit ``residual ~ a + b * d_east + c * d_north`` in a
-    local tangent frame, weighting training stations by a Gaussian of their
+    At each query point we fit ``residual ~ a + b * d_east + c * d_north`` in the spherical logarithmic
+    tangent frame, weighting training stations by a Gaussian of their
     great-circle distance with the given bandwidth (radians). This is smooth,
     adapts to local gradients, and reduces to a weighted mean when the local
     network is too small to fit the linear terms.
@@ -106,6 +106,8 @@ class LocalRegression:
 
     @classmethod
     def fit(cls, lat, lon, vel_en, cov_en=None, bandwidth_deg: float = 3.0) -> "LocalRegression":
+        if not np.isfinite(bandwidth_deg) or bandwidth_deg <= 0:
+            raise ValueError("local regression bandwidth must be positive and finite")
         f = fit_euler_pole(lat, lon, vel_en, cov_en)
         rigid = predict_velocities(f.omega, lat, lon)
         return cls(
@@ -120,24 +122,46 @@ class LocalRegression:
         lat_q = np.asarray(lat_q, float).reshape(-1)
         lon_q = np.asarray(lon_q, float).reshape(-1)
         rigid = predict_velocities(self.omega, lat_q, lon_q)
-        d = great_circle_angles(lat_q, lon_q, self.lat, self.lon)  # (nq, nt)
-        w = np.exp(-0.5 * (d / self.bandwidth_rad) ** 2)
+        if not np.isfinite(self.bandwidth_rad) or self.bandwidth_rad <= 0:
+            raise ValueError("local regression bandwidth must be positive and finite")
+        d = great_circle_angles(lat_q, lon_q, self.lat, self.lon)
+        with np.errstate(over="ignore", under="ignore"):
+            w = np.exp(-0.5 * (d / self.bandwidth_rad) ** 2)
+        train = latlon_to_unit(self.lat, self.lon).reshape(-1, 3)
         out = np.zeros((lat_q.size, 2))
         for i in range(lat_q.size):
-            wi = w[i]
+            phi, lam = np.radians([lat_q[i], lon_q[i]])
+            east = np.array([-np.sin(lam), np.cos(lam), 0.])
+            north = np.array([-np.sin(phi)*np.cos(lam),
+                              -np.sin(phi)*np.sin(lam), np.cos(phi)])
+            # The spherical log map has direction equal to the
+            # tangent projection, length equal to the geodesic angle.
+            tangent = np.column_stack((train @ east, train @ north))
+            norm = np.hypot(tangent[:, 0], tangent[:, 1])
+            wi = w[i].copy()
+            # No unique bearing exists at an antipode. Do not assign it
+            # an arbitrary offset in an otherwise local regression.
+            wi[d[i] >= np.pi - 32*np.finfo(float).eps] = 0.
             if wi.sum() < 1e-12:
-                continue  # no nearby stations: leave residual at zero
-            # Local tangent offsets (approximate) in radians.
-            d_east = np.radians(self.lon - lon_q[i]) * np.cos(np.radians(lat_q[i]))
-            d_north = np.radians(self.lat - lat_q[i])
-            design = np.stack([np.ones_like(d_east), d_east, d_north], axis=1)
-            for comp in range(2):
-                wd = wi[:, None] * design
-                ata = design.T @ wd
-                atb = design.T @ (wi * self.residual_en[:, comp])
-                try:
-                    coef = np.linalg.solve(ata + 1e-9 * np.eye(3), atb)
-                    out[i, comp] = coef[0]  # intercept = value at the query
-                except np.linalg.LinAlgError:
-                    out[i, comp] = np.average(self.residual_en[:, comp], weights=wi)
+                continue
+            coords = np.zeros_like(tangent)
+            valid = norm > 0.
+            coords[valid] = (tangent[valid] / norm[valid, None]) * d[i, valid, None]
+            active = wi > 0.
+            scale = float(np.max(np.abs(coords[active])))
+            mean = np.average(self.residual_en[active], axis=0, weights=wi[active])
+            if scale == 0.:
+                out[i] = mean
+                continue
+            # Solve the weighted least-squares system directly, with
+            # dimensionless tangent columns. Normal equations square
+            # the condition number, and an absolute ridge biases small
+            # or wrapped neighborhoods in a coordinate-dependent way.
+            design = np.column_stack((np.ones(np.count_nonzero(active)),
+                                      coords[active]/scale))
+            root = np.sqrt(wi[active])[:, None]
+            coef, _, rank, _ = np.linalg.lstsq(root*design,
+                                                root*self.residual_en[active],
+                                                rcond=None)
+            out[i] = coef[0] if rank == 3 else mean
         return rigid + out
