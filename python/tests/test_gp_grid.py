@@ -24,7 +24,6 @@ def test_grid_scores_match_independent_dense_log_likelihood():
         K = np.kron(kernel,np.eye(2))
         for i, block in enumerate(cov):
             K[2*i:2*i+2,2*i:2*i+2] += block
-        K += np.eye(2*len(lat))*1e-9
         r = model.residual_en.reshape(-1)
         sign, logdet = np.linalg.slogdet(K)
         assert sign == 1

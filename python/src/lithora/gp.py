@@ -29,15 +29,38 @@ def _noise_blocks(cov_en, n, floor):
     cov = np.asarray(cov_en, float)
     if cov.shape != (n, 2, 2) or not np.isfinite(cov).all():
         raise ValueError("station covariance must be finite with shape (n, 2, 2)")
-    if not np.allclose(cov, cov.swapaxes(-1, -2), atol=1e-12, rtol=1e-10):
+    # Symmetry and PSD tolerances belong to each block's own scale;
+    # an absolute unit-sized tolerance hides materially invalid tiny blocks.
+    scale = np.max(np.abs(cov), axis=(1, 2), keepdims=True)
+    divisor = np.where(scale == 0., 1., scale)
+    normalized = cov / divisor
+    if not np.allclose(normalized, normalized.swapaxes(-1, -2), atol=1e-12, rtol=1e-10):
         raise ValueError("station covariance must be symmetric")
-    symmetric = (cov + cov.swapaxes(-1, -2)) * 0.5
+    symmetric = (normalized + normalized.swapaxes(-1, -2)) * 0.5
     values, vectors = np.linalg.eigh(symmetric)
-    scale = np.maximum(1., np.max(np.abs(values), axis=1, keepdims=True))
-    if np.any(values < -1e-10 * scale):
+    relative = np.max(np.abs(values), axis=1, keepdims=True)
+    if np.any(values < -1e-10 * relative):
         raise ValueError("station covariance must be positive semidefinite")
-    values = np.maximum(values, floor)
-    return (vectors * values[:, None, :]) @ vectors.swapaxes(-1, -2)
+    with np.errstate(over="ignore", invalid="ignore"):
+        values = np.maximum(values * scale.reshape(n, 1), floor)
+        result = (vectors * values[:, None, :]) @ vectors.swapaxes(-1, -2)
+    if not np.isfinite(result).all():
+        raise ValueError("station covariance exceeds representable range")
+    return result
+
+
+def _factor_covariance(k):
+    # The measurement floor already expresses the model's regularization.
+    # Factor a dimensionless matrix, then restore the physical square-root
+    # scale. Do not silently inject an extra absolute covariance.
+    scale = float(np.max(np.diag(k)))
+    if not np.isfinite(k).all() or not np.isfinite(scale) or scale <= 0.:
+        raise ArithmeticError("GP covariance outside representable range")
+    try:
+        factor = np.linalg.cholesky(k / scale)
+    except np.linalg.LinAlgError as error:
+        raise ArithmeticError("GP covariance is not numerically positive definite") from error
+    return factor * np.sqrt(scale)
 
 
 def _solve_cholesky(l, rhs):
@@ -83,8 +106,9 @@ class GPResidual:
         if not np.isfinite(params).all() or np.any(params <= 0):
             raise ValueError("GP length scale, signal standard deviation and noise floor must be positive")
         ls = np.radians(length_scale_deg)
-        sv = signal_std_mm_yr**2
-        floor = noise_floor_mm_yr**2
+        with np.errstate(over="ignore", under="ignore"):
+            sv = float(params[1] * params[1])
+            floor = float(params[2] * params[2])
         if not np.isfinite([ls, sv, floor]).all() or min(ls, sv, floor) <= 0:
             raise ValueError("GP variance or length scale outside representable range")
 
@@ -99,20 +123,22 @@ class GPResidual:
                          and np.all(noise[:, 0, 0] == noise[:, 1, 1]))
         if isotropic:
             k = kernel + np.diag(noise[:, 0, 0])
-            l = np.linalg.cholesky(k + 1e-9 * np.eye(n))
+            l = _factor_covariance(k)
             alpha = _solve_cholesky(l, resid)
         else:
             k = np.kron(kernel, np.eye(2))
             for i in range(n):
                 k[2*i:2*i+2, 2*i:2*i+2] += noise[i]
-            l = np.linalg.cholesky(k + 1e-9 * np.eye(2*n))
+            l = _factor_covariance(k)
             alpha = _solve_cholesky(l, resid.reshape(-1)).reshape(n, 2)
 
-        mean_noise = noise.mean(axis=0)
+        noise_scale = float(np.max(np.abs(noise)))
+        mean_noise = ((noise / noise_scale).mean(axis=0) * noise_scale
+                      if noise_scale else noise.mean(axis=0))
         return cls(
             omega=f.omega, lat=lat, lon=lon, residual_en=resid,
             length_scale_rad=ls, signal_var=sv,
-            noise_var=float(np.trace(mean_noise) * 0.5),
+            noise_var=float(mean_noise[0, 0] * 0.5 + mean_noise[1, 1] * 0.5),
             _alpha=alpha, _l=l, _noise_cov=mean_noise, _block=not isotropic,
         )
 
@@ -196,7 +222,7 @@ class GPResidual:
         # points; project only roundoff-sized excursions back onto the PSD cone.
         blocks = 0.5 * (blocks + blocks.swapaxes(-1, -2))
         values, vectors = np.linalg.eigh(blocks)
-        if np.any(values < -1e-8 * max(1., self.signal_var)):
+        if np.any(values < -1e-8 * self.signal_var):
             raise ArithmeticError("invalid posterior covariance")
         blocks = (vectors * np.maximum(values, 0.)[:, None, :]) @ vectors.swapaxes(-1, -2)
         if include_observation_noise:
