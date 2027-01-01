@@ -120,3 +120,39 @@ def test_euler_fit_rejects_indefinite_and_asymmetric_covariance():
     zero = fit_euler_pole(lat, lon, velocity, np.zeros((3,2,2)))
     direct = fit_euler_pole(lat, lon, velocity)
     np.testing.assert_allclose(zero.omega, direct.omega)
+
+
+def test_euler_axis_direction_and_norm_survive_extreme_square_scales():
+    import math
+    lat = np.array([-25., 0., 35., 60., 15.])
+    lon = np.array([10., 60., 30., 110., -55.])
+    unit = np.array([1., -2., 3.])
+    magnitude = math.hypot(*unit)
+    expected_lat = math.degrees(math.asin(unit[2]/magnitude))
+    expected_lon = math.degrees(math.atan2(unit[1],unit[0]))
+    measurements = []
+    for scale in (1e-200,1e160):
+        omega = unit*scale
+        v = predict_velocities(omega,lat,lon)
+        fit = fit_euler_pole(lat,lon,v)
+        measurements.append((scale,fit))
+        print(f"Euler scale {scale:g}: rate={fit.rate_deg_per_myr:g}, pole=({fit.pole_lat_deg:g},{fit.pole_lon_deg:g})")
+    for scale,fit in measurements:
+        np.testing.assert_allclose(fit.omega/scale, unit, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(fit.rate_deg_per_myr/(scale*math.degrees(magnitude)),1.,rtol=1e-12)
+        np.testing.assert_allclose([fit.pole_lat_deg,fit.pole_lon_deg],[expected_lat,expected_lon],rtol=1e-12)
+
+
+def test_weighted_rms_does_not_underflow_for_tiny_nonzero_residuals():
+    import math
+    lat = np.array([-25., 0., 35., 60., 15.])
+    lon = np.array([10., 60., 30., 110., -55.])
+    scale=1e-200
+    v = predict_velocities(scale*np.array([1.,-2.,3.]),lat,lon)
+    v += scale*np.array([[100.,-30.],[10.,20.],[-20.,50.],[60.,30.],[-30.,-10.]])
+    fit=fit_euler_pole(lat,lon,v)
+    residual = v-predict_velocities(fit.omega,lat,lon)
+    expected=math.hypot(*residual.ravel())/math.sqrt(2*len(lat)-3)
+    assert expected > 0
+    print("tiny weighted rms",fit.weighted_rms_mm_yr,"reference",expected)
+    np.testing.assert_allclose(fit.weighted_rms_mm_yr/expected,1.,rtol=1e-11,atol=0)
