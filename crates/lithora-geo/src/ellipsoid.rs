@@ -310,4 +310,26 @@ mod tests {
         }
         assert!(failures.is_empty(), "adjacent meridian arcs: {failures:?}");
     }
+
+    #[test]
+    fn near_pole_east_arcs_use_geodetic_colatitude() {
+        let adjacent = f64::from_bits(90.0_f64.to_bits() - 1);
+        let mut failures = Vec::new();
+        for latitude in [89.99999999, 89.9999999999, adjacent] {
+            let colatitude = (90.0 - latitude).to_radians();
+            let expected =
+                prime_vertical_radius_m(latitude) * colatitude.sin() * 0.0001_f64.to_radians();
+            for sign in [-1.0, 1.0] {
+                let lat = sign * latitude;
+                let forward = vincenty_distance_m(lat, 0.0, lat, 0.0001).unwrap();
+                let reverse = vincenty_distance_m(lat, 0.0001, lat, 0.0).unwrap();
+                if (forward / expected - 1.0).abs() > 1e-6
+                    || (reverse / expected - 1.0).abs() > 1e-6
+                {
+                    failures.push((lat, forward, reverse, expected));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "near-pole east arcs: {failures:?}");
+    }
 }
