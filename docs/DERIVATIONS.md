@@ -156,3 +156,33 @@ a local east/north frame and transports neighbour vectors before mixing them,
 a global rotation of the coordinate system rotates the model's outputs
 correspondingly and leaves its inputs unchanged, which is the rotational
 equivariance checked at the feature level and required by gate G09.
+
+
+## Short WGS84 inverse geodesics
+
+Vincenty's reduced-latitude iteration solves for auxiliary longitude
+lambda. Along short equatorial arcs the fixed point is lambda =
+L/(1-f), and the ellipsoidal length is b |lambda| = a |L|. An absolute
+1e-12 radian stopping rule can accept the initial lambda=L before
+flattening has been accounted for, losing a fraction f of the distance
+even though the absolute change is small. The inverse routine now
+tests the change against 1e-12 times the magnitude of lambda (capped
+at 1 radian), retaining its ordinary large-arc tolerance. It still
+returns no solution when the iteration does not converge.
+
+Use the shortest signed longitude difference, reducing each input and
+taking local differences from the antimeridian where applicable.
+Identical geographic positions (including longitude aliases and a
+common pole) are recognized before trigonometric evaluation. To form
+the auxiliary arc norm, the north component is
+sin(U2-U1) + 2 sin(U1) cos(U2) sin(lambda/2)^2; the east component
+is cos(U2) sin(lambda). A hypot norm avoids premature squaring of
+short angular displacements. The bounded iteration has constant
+memory and a 200-step cap, not a general antipodal solver.
+
+Native tests compare exact equatorial arc length a |L| across ten
+orders of angular magnitude, verify signed reversals and near-seam
+paths, reject invalid coordinates, and retain the prior known long
+path check. These are numerical controls for supplied floating-point
+coordinates, not geodetic measurement accuracy or a blanket guarantee
+for nearly antipodal paths.
