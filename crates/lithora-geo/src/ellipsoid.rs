@@ -116,6 +116,14 @@ pub fn vincenty_distance_m(
     let u2 = ((1.0 - f) * phi2.tan()).atan();
     let (sin_u1, cos_u1) = (u1.sin(), u1.cos());
     let (sin_u2, cos_u2) = (u2.sin(), u2.cos());
+    // U is the angle of (cos(phi), (1-f) sin(phi)). Its signed cross
+    // product gives sin(U2-U1) directly from the original latitude delta,
+    // even if the individually transformed angles round to the same value.
+    let k = 1.0 - f;
+    let norm1 = phi1.cos().hypot(k * phi1.sin());
+    let norm2 = phi2.cos().hypot(k * phi2.sin());
+    let delta_phi = Degrees(lat2_deg - lat1_deg).to_radians();
+    let sin_delta_u = k * delta_phi.sin() / (norm1 * norm2);
 
     let mut lambda = l;
 
@@ -124,7 +132,7 @@ pub fn vincenty_distance_m(
         let cos_lambda = lambda.cos();
         // Keep the north component in a local-difference form and avoid
         // squaring tiny angular displacements before the norm.
-        let north = (u2 - u1).sin() + 2.0 * sin_u1 * cos_u2 * (0.5 * lambda).sin().powi(2);
+        let north = sin_delta_u + 2.0 * sin_u1 * cos_u2 * (0.5 * lambda).sin().powi(2);
         let sin_sigma = (cos_u2 * sin_lambda).hypot(north);
         let cos_sigma = sin_u1 * sin_u2 + cos_u1 * cos_u2 * cos_lambda;
         if sin_sigma == 0.0 {
