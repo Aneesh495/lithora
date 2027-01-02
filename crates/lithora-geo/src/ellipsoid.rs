@@ -107,21 +107,28 @@ pub fn vincenty_distance_m(
     let a = WGS84_A;
     let f = WGS84_F;
     let b = wgs84_b();
-    let phi1 = Degrees(lat1_deg).to_radians();
-    let phi2 = Degrees(lat2_deg).to_radians();
     let l = Degrees(delta_lon).to_radians();
 
-    // Reduced latitudes.
-    let u1 = ((1.0 - f) * phi1.tan()).atan();
-    let u2 = ((1.0 - f) * phi2.tan()).atan();
-    let (sin_u1, cos_u1) = (u1.sin(), u1.cos());
-    let (sin_u2, cos_u2) = (u2.sin(), u2.cos());
-    // U is the angle of (cos(phi), (1-f) sin(phi)). Its signed cross
-    // product gives sin(U2-U1) directly from the original latitude delta,
-    // even if the individually transformed angles round to the same value.
+    // Work with a normalized reduced-latitude direction, not atan(tan(phi)).
+    // Close to either pole, evaluate the small colatitude before converting
+    // to radians so the tiny eastward component does not lose its scale.
+    fn geodetic_direction(latitude: f64) -> (f64, f64) {
+        if latitude.abs() > 45.0 {
+            let colatitude = (90.0 - latitude.abs()).to_radians();
+            (colatitude.cos().copysign(latitude), colatitude.sin())
+        } else {
+            latitude.to_radians().sin_cos()
+        }
+    }
     let k = 1.0 - f;
-    let norm1 = phi1.cos().hypot(k * phi1.sin());
-    let norm2 = phi2.cos().hypot(k * phi2.sin());
+    let (s1, c1) = geodetic_direction(lat1_deg);
+    let (s2, c2) = geodetic_direction(lat2_deg);
+    let norm1 = c1.hypot(k * s1);
+    let norm2 = c2.hypot(k * s2);
+    let (sin_u1, cos_u1) = (k * s1 / norm1, c1 / norm1);
+    let (sin_u2, cos_u2) = (k * s2 / norm2, c2 / norm2);
+    // The signed cross product gives sin(U2-U1) from the original
+    // latitude delta, even if the individually transformed angles agree.
     let delta_phi = Degrees(lat2_deg - lat1_deg).to_radians();
     let sin_delta_u = k * delta_phi.sin() / (norm1 * norm2);
 
@@ -309,5 +316,27 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "adjacent meridian arcs: {failures:?}");
+    }
+
+    #[test]
+    fn near_pole_east_arcs_use_geodetic_colatitude() {
+        let adjacent = f64::from_bits(90.0_f64.to_bits() - 1);
+        let mut failures = Vec::new();
+        for latitude in [89.99999999, 89.9999999999, adjacent] {
+            let colatitude = (90.0 - latitude).to_radians();
+            let expected =
+                prime_vertical_radius_m(latitude) * colatitude.sin() * 0.0001_f64.to_radians();
+            for sign in [-1.0, 1.0] {
+                let lat = sign * latitude;
+                let forward = vincenty_distance_m(lat, 0.0, lat, 0.0001).unwrap();
+                let reverse = vincenty_distance_m(lat, 0.0001, lat, 0.0).unwrap();
+                if (forward / expected - 1.0).abs() > 1e-6
+                    || (reverse / expected - 1.0).abs() > 1e-6
+                {
+                    failures.push((lat, forward, reverse, expected));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "near-pole east arcs: {failures:?}");
     }
 }

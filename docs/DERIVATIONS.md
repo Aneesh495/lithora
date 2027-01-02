@@ -188,3 +188,7 @@ coordinates, not geodetic measurement accuracy or a blanket guarantee
 for nearly antipodal paths.
 
 For a meridian displacement smaller than the rounding step of a transformed latitude, subtracting two pre-rounded reduced angles U loses information. Regard U as the angle of (cos phi, k sin phi), k=1-f. The scaled cross product gives sin(U2-U1) = k sin(phi2-phi1)/(norm1 norm2), where each norm is hypot(cos phi, k sin phi). Form phi2-phi1 directly from the supplied degree difference before radians conversion. Native adjacent-latitude controls compare the resulting arc to the local meridional curvature radius a(1-e²)/(1-e² sin² phi)^(3/2) times the signed step magnitude. The first-order curvature approximation is sufficient for a single representable step at the tested ordinary latitudes; this is not a claim of physical coordinate precision or global antipodal robustness.
+
+### Polar colatitude in the inverse geodesic
+
+For geodetic latitude φ, reduced-latitude sine and cosine are the normalized vector `((1-f) sin φ, cos φ)`. Near a pole, compute `δ = 90° - |φ|` before converting to radians, so `cos φ = sin δ` and `sin φ = sign(φ) cos δ`. Evaluating `atan((1-f) tan φ)` and then its cosine can instead round away δ. The independent local east metric is `N(φ) cos φ Δλ` for small longitude differences; at either adjacent representable polar latitude the native regression retains this scale in both endpoint orders. The earlier short-meridian and equatorial controls remain; this does not establish a globally convergent antipodal inverse.
