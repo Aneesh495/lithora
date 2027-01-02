@@ -49,6 +49,32 @@ pub fn prime_vertical_radius_m(geodetic_lat_deg: f64) -> f64 {
     WGS84_A / (1.0 - wgs84_e2() * s * s).sqrt()
 }
 
+// Reduce individually, then use the distances from the same seam for
+// opposite-sign dateline coordinates. Unlike (delta+180) % 360 - 180,
+// this preserves tiny signed differences away from the seam.
+fn signed_lon_delta_deg(lon1: f64, lon2: f64) -> f64 {
+    fn reduced(lon: f64) -> f64 {
+        let r = lon % 360.0;
+        if r > 180.0 {
+            r - 360.0
+        } else if r < -180.0 {
+            r + 360.0
+        } else {
+            r
+        }
+    }
+    let a = reduced(lon1);
+    let b = reduced(lon2);
+    let raw = b - a;
+    if raw > 180.0 {
+        (b - 180.0) - (a + 180.0)
+    } else if raw < -180.0 {
+        (180.0 - a) + (b + 180.0)
+    } else {
+        raw
+    }
+}
+
 /// Geodesic distance in metres between two geodetic points on the WGS84
 /// ellipsoid, by Vincenty's inverse formula.
 ///
@@ -65,12 +91,25 @@ pub fn vincenty_distance_m(
     lat2_deg: f64,
     lon2_deg: f64,
 ) -> Option<f64> {
+    if !lat1_deg.is_finite()
+        || !lat2_deg.is_finite()
+        || !lon1_deg.is_finite()
+        || !lon2_deg.is_finite()
+        || lat1_deg.abs() > 90.0
+        || lat2_deg.abs() > 90.0
+    {
+        return None;
+    }
+    let delta_lon = signed_lon_delta_deg(lon1_deg, lon2_deg);
+    if lat1_deg == lat2_deg && (delta_lon == 0.0 || lat1_deg.abs() == 90.0) {
+        return Some(0.0);
+    }
     let a = WGS84_A;
     let f = WGS84_F;
     let b = wgs84_b();
     let phi1 = Degrees(lat1_deg).to_radians();
     let phi2 = Degrees(lat2_deg).to_radians();
-    let l = Degrees(lon2_deg - lon1_deg).to_radians();
+    let l = Degrees(delta_lon).to_radians();
 
     // Reduced latitudes.
     let u1 = ((1.0 - f) * phi1.tan()).atan();
@@ -83,16 +122,17 @@ pub fn vincenty_distance_m(
     for _ in 0..200 {
         let sin_lambda = lambda.sin();
         let cos_lambda = lambda.cos();
-        let sin_sigma = ((cos_u2 * sin_lambda).powi(2)
-            + (cos_u1 * sin_u2 - sin_u1 * cos_u2 * cos_lambda).powi(2))
-        .sqrt();
-        if sin_sigma == 0.0 {
-            return Some(0.0); // coincident points
-        }
+        // Keep the north component in a local-difference form and avoid
+        // squaring tiny angular displacements before the norm.
+        let north = (u2 - u1).sin() + 2.0 * sin_u1 * cos_u2 * (0.5 * lambda).sin().powi(2);
+        let sin_sigma = (cos_u2 * sin_lambda).hypot(north);
         let cos_sigma = sin_u1 * sin_u2 + cos_u1 * cos_u2 * cos_lambda;
+        if sin_sigma == 0.0 {
+            return (cos_sigma > 0.0).then_some(0.0);
+        }
         let sigma = sin_sigma.atan2(cos_sigma);
         let sin_alpha = cos_u1 * cos_u2 * sin_lambda / sin_sigma;
-        let cos_sq_alpha = 1.0 - sin_alpha * sin_alpha;
+        let cos_sq_alpha = (1.0 - sin_alpha * sin_alpha).max(0.0);
         let cos_2sigma_m = if cos_sq_alpha != 0.0 {
             cos_sigma - 2.0 * sin_u1 * sin_u2 / cos_sq_alpha
         } else {
@@ -108,7 +148,10 @@ pub fn vincenty_distance_m(
                     + c * sin_sigma
                         * (cos_2sigma_m
                             + c * cos_sigma * (-1.0 + 2.0 * cos_2sigma_m * cos_2sigma_m)));
-        if (lambda - lambda_prev).abs() < 1e-12 {
+        // Preserve the angular correction relative to short arcs. A fixed
+        // absolute tolerance prematurely accepted the uncorrected length.
+        let tolerance = 1e-12 * lambda.abs().max(lambda_prev.abs()).min(1.0);
+        if (lambda - lambda_prev).abs() <= tolerance {
             let u_sq = cos_sq_alpha * (a * a - b * b) / (b * b);
             let big_a =
                 1.0 + u_sq / 16384.0 * (4096.0 + u_sq * (-768.0 + u_sq * (320.0 - 175.0 * u_sq)));
@@ -199,5 +242,47 @@ mod tests {
         // They agree to within a fraction of a percent but are not identical.
         let rel = (vin - sph).abs() / vin;
         assert!(rel < 0.01 && rel > 1e-5, "relative diff {rel}");
+    }
+
+    #[test]
+    fn vincenty_short_equatorial_arc_retains_relative_accuracy() {
+        // Below the old absolute lambda cutoff, the initial iterate is
+        // accepted before the ellipsoidal flattening correction converges.
+        let mut failed = Vec::new();
+        for separation in [1e-12_f64, 1e-10, 1e-8, 1e-6, 1e-4] {
+            let expected = WGS84_A * separation.to_radians();
+            let distance = vincenty_distance_m(0.0, 0.0, 0.0, separation).unwrap();
+            if (distance / expected - 1.0).abs() > 1e-9 {
+                failed.push((separation, distance, expected));
+            }
+        }
+        assert!(failed.is_empty(), "short equatorial arcs: {failed:?}");
+    }
+
+    #[test]
+    fn vincenty_antimeridian_aliases_and_pole_identity() {
+        assert_eq!(vincenty_distance_m(30.0, -180.0, 30.0, 180.0), Some(0.0));
+        assert_eq!(vincenty_distance_m(90.0, 12.0, 90.0, -165.0), Some(0.0));
+        let west = 180.0_f64 - 1e-8;
+        let east = -180.0_f64 + 1e-8;
+        let angle = (180.0 - west) + (east + 180.0);
+        let expected = WGS84_A * angle.to_radians();
+        let observed = vincenty_distance_m(0.0, west, 0.0, east).unwrap();
+        assert!((observed / expected - 1.0).abs() < 1e-9);
+        assert!(vincenty_distance_m(0.0, 0.0, 0.0, 180.0).is_none());
+    }
+    #[test]
+    fn vincenty_signed_short_arcs_are_symmetric_and_validated() {
+        for separation in [1e-14_f64, 1e-10, 1e-6] {
+            let expected = WGS84_A * separation.to_radians();
+            for sign in [-1.0, 1.0] {
+                let d = vincenty_distance_m(0.0, 0.0, 0.0, sign * separation).unwrap();
+                let reversed = vincenty_distance_m(0.0, sign * separation, 0.0, 0.0).unwrap();
+                assert!((d / expected - 1.0).abs() < 1e-9);
+                assert_eq!(d, reversed);
+            }
+        }
+        assert!(vincenty_distance_m(91.0, 0.0, 0.0, 0.0).is_none());
+        assert!(vincenty_distance_m(0.0, f64::INFINITY, 0.0, 0.0).is_none());
     }
 }
