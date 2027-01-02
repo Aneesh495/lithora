@@ -186,3 +186,5 @@ paths, reject invalid coordinates, and retain the prior known long
 path check. These are numerical controls for supplied floating-point
 coordinates, not geodetic measurement accuracy or a blanket guarantee
 for nearly antipodal paths.
+
+For a meridian displacement smaller than the rounding step of a transformed latitude, subtracting two pre-rounded reduced angles U loses information. Regard U as the angle of (cos phi, k sin phi), k=1-f. The scaled cross product gives sin(U2-U1) = k sin(phi2-phi1)/(norm1 norm2), where each norm is hypot(cos phi, k sin phi). Form phi2-phi1 directly from the supplied degree difference before radians conversion. Native adjacent-latitude controls compare the resulting arc to the local meridional curvature radius a(1-e²)/(1-e² sin² phi)^(3/2) times the signed step magnitude. The first-order curvature approximation is sufficient for a single representable step at the tested ordinary latitudes; this is not a claim of physical coordinate precision or global antipodal robustness.

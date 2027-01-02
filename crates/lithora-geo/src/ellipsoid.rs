@@ -116,6 +116,14 @@ pub fn vincenty_distance_m(
     let u2 = ((1.0 - f) * phi2.tan()).atan();
     let (sin_u1, cos_u1) = (u1.sin(), u1.cos());
     let (sin_u2, cos_u2) = (u2.sin(), u2.cos());
+    // U is the angle of (cos(phi), (1-f) sin(phi)). Its signed cross
+    // product gives sin(U2-U1) directly from the original latitude delta,
+    // even if the individually transformed angles round to the same value.
+    let k = 1.0 - f;
+    let norm1 = phi1.cos().hypot(k * phi1.sin());
+    let norm2 = phi2.cos().hypot(k * phi2.sin());
+    let delta_phi = Degrees(lat2_deg - lat1_deg).to_radians();
+    let sin_delta_u = k * delta_phi.sin() / (norm1 * norm2);
 
     let mut lambda = l;
 
@@ -124,7 +132,7 @@ pub fn vincenty_distance_m(
         let cos_lambda = lambda.cos();
         // Keep the north component in a local-difference form and avoid
         // squaring tiny angular displacements before the norm.
-        let north = (u2 - u1).sin() + 2.0 * sin_u1 * cos_u2 * (0.5 * lambda).sin().powi(2);
+        let north = sin_delta_u + 2.0 * sin_u1 * cos_u2 * (0.5 * lambda).sin().powi(2);
         let sin_sigma = (cos_u2 * sin_lambda).hypot(north);
         let cos_sigma = sin_u1 * sin_u2 + cos_u1 * cos_u2 * cos_lambda;
         if sin_sigma == 0.0 {
@@ -284,5 +292,22 @@ mod tests {
         }
         assert!(vincenty_distance_m(91.0, 0.0, 0.0, 0.0).is_none());
         assert!(vincenty_distance_m(0.0, f64::INFINITY, 0.0, 0.0).is_none());
+    }
+    #[test]
+    fn adjacent_meridian_latitudes_retain_local_ellipsoid_scale() {
+        let mut failures = Vec::new();
+        for latitude in [0.125_f64, 12.3, 30.0, 45.0, 80.0, 89.999] {
+            let adjacent = f64::from_bits(latitude.to_bits() + 1);
+            let e2 = wgs84_e2();
+            let sin = latitude.to_radians().sin();
+            let meridional_radius = WGS84_A * (1.0 - e2) / (1.0 - e2 * sin * sin).powf(1.5);
+            let expected = meridional_radius * (adjacent - latitude).to_radians();
+            let forward = vincenty_distance_m(latitude, 15.0, adjacent, 15.0).unwrap();
+            let reverse = vincenty_distance_m(adjacent, 15.0, latitude, 15.0).unwrap();
+            if (forward / expected - 1.0).abs() > 1e-8 || (reverse / expected - 1.0).abs() > 1e-8 {
+                failures.push((latitude, forward, reverse, expected));
+            }
+        }
+        assert!(failures.is_empty(), "adjacent meridian arcs: {failures:?}");
     }
 }
