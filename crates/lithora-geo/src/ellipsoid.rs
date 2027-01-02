@@ -296,8 +296,7 @@ mod tests {
             let expected = meridional_radius * (adjacent - latitude).to_radians();
             let forward = vincenty_distance_m(latitude, 15.0, adjacent, 15.0).unwrap();
             let reverse = vincenty_distance_m(adjacent, 15.0, latitude, 15.0).unwrap();
-            if (forward / expected - 1.0).abs() > 1e-8 || (reverse / expected - 1.0).abs() > 1e-8
-            {
+            if (forward / expected - 1.0).abs() > 1e-8 || (reverse / expected - 1.0).abs() > 1e-8 {
                 failures.push((latitude, forward, reverse, expected));
             }
         }
