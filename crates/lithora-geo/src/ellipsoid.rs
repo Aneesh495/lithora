@@ -285,4 +285,22 @@ mod tests {
         assert!(vincenty_distance_m(91.0, 0.0, 0.0, 0.0).is_none());
         assert!(vincenty_distance_m(0.0, f64::INFINITY, 0.0, 0.0).is_none());
     }
+    #[test]
+    fn adjacent_meridian_latitudes_retain_local_ellipsoid_scale() {
+        let mut failures = Vec::new();
+        for latitude in [0.125_f64, 12.3, 30.0, 45.0, 80.0, 89.999] {
+            let adjacent = f64::from_bits(latitude.to_bits() + 1);
+            let e2 = wgs84_e2();
+            let sin = latitude.to_radians().sin();
+            let meridional_radius = WGS84_A * (1.0 - e2) / (1.0 - e2 * sin * sin).powf(1.5);
+            let expected = meridional_radius * (adjacent - latitude).to_radians();
+            let forward = vincenty_distance_m(latitude, 15.0, adjacent, 15.0).unwrap();
+            let reverse = vincenty_distance_m(adjacent, 15.0, latitude, 15.0).unwrap();
+            if (forward / expected - 1.0).abs() > 1e-8 || (reverse / expected - 1.0).abs() > 1e-8
+            {
+                failures.push((latitude, forward, reverse, expected));
+            }
+        }
+        assert!(failures.is_empty(), "adjacent meridian arcs: {failures:?}");
+    }
 }
