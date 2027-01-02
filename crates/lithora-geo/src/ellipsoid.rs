@@ -339,4 +339,25 @@ mod tests {
         }
         assert!(failures.is_empty(), "near-pole east arcs: {failures:?}");
     }
+
+    #[test]
+    fn polar_distance_is_longitude_independent_at_the_pole() {
+        let adjacent = f64::from_bits(90.0_f64.to_bits() - 1);
+        let mut failures = Vec::new();
+        for latitude in [89.99999999, 89.9999999999, adjacent] {
+            let expected = (90.0 - latitude).to_radians() * prime_vertical_radius_m(90.0);
+            for sign in [-1.0, 1.0] {
+                for lon in [-180.0, -90.0, 0.0, 90.0, 180.0] {
+                    let fwd = vincenty_distance_m(sign * 90.0, 0.0, sign * latitude, lon).unwrap();
+                    let rev = vincenty_distance_m(sign * latitude, lon, sign * 90.0, 0.0).unwrap();
+                    if (fwd / expected - 1.0).abs() > 1e-8
+                        || (rev / expected - 1.0).abs() > 1e-8
+                    {
+                        failures.push((latitude, sign, lon, fwd, rev, expected));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "polar longitude invariance: {failures:?}");
+    }
 }
