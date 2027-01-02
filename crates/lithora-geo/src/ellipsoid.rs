@@ -200,4 +200,32 @@ mod tests {
         let rel = (vin - sph).abs() / vin;
         assert!(rel < 0.01 && rel > 1e-5, "relative diff {rel}");
     }
+
+    #[test]
+    fn vincenty_short_equatorial_arc_retains_relative_accuracy() {
+        // Below the old absolute lambda cutoff, the initial iterate is
+        // accepted before the ellipsoidal flattening correction converges.
+        let mut failed = Vec::new();
+        for separation in [1e-12_f64, 1e-10, 1e-8, 1e-6, 1e-4] {
+            let expected = WGS84_A * separation.to_radians();
+            let distance = vincenty_distance_m(0.0, 0.0, 0.0, separation).unwrap();
+            if (distance / expected - 1.0).abs() > 1e-9 {
+                failed.push((separation, distance, expected));
+            }
+        }
+        assert!(failed.is_empty(), "short equatorial arcs: {failed:?}");
+    }
+
+    #[test]
+    fn vincenty_antimeridian_aliases_and_pole_identity() {
+        assert_eq!(vincenty_distance_m(30.0, -180.0, 30.0, 180.0), Some(0.0));
+        assert_eq!(vincenty_distance_m(90.0, 12.0, 90.0, -165.0), Some(0.0));
+        let west = 180.0_f64 - 1e-8;
+        let east = -180.0_f64 + 1e-8;
+        let angle = (180.0 - west) + (east + 180.0);
+        let expected = WGS84_A * angle.to_radians();
+        let observed = vincenty_distance_m(0.0, west, 0.0, east).unwrap();
+        assert!((observed / expected - 1.0).abs() < 1e-9);
+        assert!(vincenty_distance_m(0.0, 0.0, 0.0, 180.0).is_none());
+    }
 }
